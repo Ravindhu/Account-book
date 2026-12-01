@@ -95,6 +95,7 @@ sealed class Route {
     data object BudgetNew : Route()
     data object Obligations : Route()
     data object ObligationNew : Route()
+    data class ObligationEdit(val obligation: ObligationEntity) : Route()
     data object Reminders : Route()
     data object Backup : Route()
     data object Settings : Route()
@@ -157,11 +158,17 @@ fun AppShell(
     onConfirmRecurring: (DueItem) -> Unit,
     budgets: List<BudgetEntity>,
     onSaveBudget: (String, String) -> Unit,
+    onDeleteBudget: (String) -> Unit,
     obligations: List<ObligationEntity>,
     onSaveObligation: (ObligationDraft) -> Unit,
     onPayObligation: (ObligationEntity) -> Unit,
     onSkipObligation: (ObligationEntity, String) -> Unit,
     backup: BackupUi,
+    onDeleteObligation: (String) -> Unit,
+    autoLockMinutes: Int,
+    onSetAutoLock: (Int) -> Unit,
+    blockCapture: Boolean,
+    onSetBlockCapture: (Boolean) -> Unit,
     lockOn: Boolean,
     onSetLock: (Boolean) -> Unit,
     onLockNow: () -> Unit,
@@ -228,6 +235,8 @@ fun AppShell(
                         period = period,
                         netWorthMinor = netWorthMinor,
                         onOpenFlow = { kind -> route = Route.Breakdown(kind) },
+                        dueCount = dueItems(recurring, LocalDate.now()).size,
+                        onReviewDue = { route = Route.Recurring },
                     )
                     AppTab.ACCOUNTS -> accountsContent()
                     AppTab.ADD -> AddPickScreen(onPick = { kind -> route = Route.Pick(kind) })
@@ -510,6 +519,7 @@ fun AppShell(
                 Route.Budgets -> BudgetScreen(
                     rows = budgetRows(budgets, entries, YearMonth.now()),
                     onAdd = { route = Route.BudgetNew },
+                    onRemove = onDeleteBudget,
                     onBack = { route = Route.Tabs },
                 )
                 Route.BudgetNew -> BudgetFormScreen(
@@ -526,6 +536,7 @@ fun AppShell(
                     today = LocalDate.now(),
                     onPay = onPayObligation,
                     onSkip = onSkipObligation,
+                    onEdit = { obligation -> route = Route.ObligationEdit(obligation) },
                     onAdd = { route = Route.ObligationNew },
                     onBack = { route = Route.Tabs },
                 )
@@ -551,6 +562,10 @@ fun AppShell(
                     onLockNow = onLockNow,
                     themeMode = themeMode,
                     onSetTheme = onSetTheme,
+                    autoLockMinutes = autoLockMinutes,
+                    onSetAutoLock = onSetAutoLock,
+                    blockCapture = blockCapture,
+                    onSetBlockCapture = onSetBlockCapture,
                     onBack = { route = Route.Tabs },
                 )
                 Route.Categories -> CategoriesScreen(
@@ -562,6 +577,19 @@ fun AppShell(
                     onSave = { category ->
                         onSaveCategory(category)
                         route = Route.Categories
+                    },
+                )
+                is Route.ObligationEdit -> ObligationFormScreen(
+                    accounts = accounts,
+                    initial = current.obligation,
+                    onBack = { route = Route.Obligations },
+                    onSave = { draft ->
+                        onSaveObligation(draft)
+                        route = Route.Obligations
+                    },
+                    onDelete = { id ->
+                        onDeleteObligation(id)
+                        route = Route.Obligations
                     },
                 )
                 is Route.Coming -> ComingScreen(

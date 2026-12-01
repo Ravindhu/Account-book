@@ -1,5 +1,6 @@
 package com.example.ledgerapp.ui
 
+import java.math.BigDecimal
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -43,6 +44,7 @@ import java.time.temporal.ChronoUnit
 fun BudgetScreen(
     rows: List<BudgetRow>,
     onAdd: () -> Unit,
+    onRemove: (String) -> Unit,
     onBack: () -> Unit,
 ) {
     val limit = rows.sumOf { it.limitMinor }
@@ -77,7 +79,10 @@ fun BudgetScreen(
                     modifier = Modifier.fillMaxWidth(),
                     color = if (row.percent >= 100) ExpenseRed else Teal,
                 )
-                MutedText("${formatInr(row.spentMinor)} of ${formatInr(row.limitMinor)}")
+                Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                    MutedText("${formatInr(row.spentMinor)} of ${formatInr(row.limitMinor)}")
+                    TextButton(onClick = { onRemove(row.category) }) { Text("Remove", color = ExpenseRed) }
+                }
             }
         }
         OutlinedButton(onClick = onAdd, modifier = Modifier.fillMaxWidth()) { Text("+ Set budget") }
@@ -148,6 +153,7 @@ fun ObligationsScreen(
     today: LocalDate,
     onPay: (ObligationEntity) -> Unit,
     onSkip: (ObligationEntity, String) -> Unit,
+    onEdit: (ObligationEntity) -> Unit,
     onAdd: () -> Unit,
     onBack: () -> Unit,
 ) {
@@ -214,6 +220,7 @@ fun ObligationsScreen(
                         modifier = Modifier.weight(1f),
                     ) { Text("Skip") }
                 }
+                OutlinedButton(onClick = { onEdit(obligation) }, modifier = Modifier.fillMaxWidth()) { Text("Edit") }
             }
         }
         OutlinedButton(onClick = onAdd, modifier = Modifier.fillMaxWidth()) { Text("+ Add obligation") }
@@ -251,16 +258,27 @@ fun ObligationsScreen(
 @Composable
 fun ObligationFormScreen(
     accounts: List<AccountWithBalance>,
+    initial: ObligationEntity? = null,
     onBack: () -> Unit,
     onSave: (ObligationDraft) -> Unit,
+    onDelete: (String) -> Unit = {},
 ) {
     val today = remember { LocalDate.now() }
-    var title by remember { mutableStateOf("") }
-    var amountText by remember { mutableStateOf("") }
-    var categoryIndex by remember { mutableIntStateOf(0) }
-    var cadenceIndex by remember { mutableIntStateOf(1) }
-    var accountIndex by remember { mutableIntStateOf(0) }
-    var dueDate by remember { mutableStateOf(today) }
+    var title by remember { mutableStateOf(initial?.title.orEmpty()) }
+    var amountText by remember {
+        mutableStateOf(initial?.let { BigDecimal.valueOf(it.amountMinor, 2).toPlainString() }.orEmpty())
+    }
+    var categoryIndex by remember {
+        mutableIntStateOf(categoriesFor("EXPENSE").indexOf(initial?.category).coerceAtLeast(0))
+    }
+    var cadenceIndex by remember {
+        mutableIntStateOf(Cadence.entries.indexOfFirst { it.name == (initial?.cadence ?: Cadence.MONTHLY.name) })
+    }
+    var accountIndex by remember {
+        mutableIntStateOf(accounts.indexOfFirst { it.account.id == initial?.accountId }.coerceAtLeast(0))
+    }
+    var dueDate by remember { mutableStateOf(initial?.dueDate?.let { LocalDate.parse(it) } ?: today) }
+    var confirmDelete by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
     val categories = categoriesFor("EXPENSE")
@@ -361,11 +379,32 @@ fun ObligationFormScreen(
                             cadence = cadences[cadenceIndex],
                             dueDate = dueDate,
                             accountId = account.account.id,
+                            id = initial?.id,
+                            createdAt = initial?.createdAt,
                         ),
                     )
                 }
             },
             modifier = Modifier.fillMaxWidth(),
         ) { Text("Save") }
+        if (initial != null) {
+            OutlinedButton(onClick = { confirmDelete = true }, modifier = Modifier.fillMaxWidth()) {
+                Text("Delete obligation", color = ExpenseRed)
+            }
+            if (confirmDelete) {
+                AlertDialog(
+                    onDismissRequest = { confirmDelete = false },
+                    title = { Text("Delete ${initial.title}?") },
+                    text = { Text("Past payments and skips stay in the ledger. Only the schedule is removed.") },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            confirmDelete = false
+                            onDelete(initial.id)
+                        }) { Text("Delete", color = ExpenseRed) }
+                    },
+                    dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
+                )
+            }
+        }
     }
 }

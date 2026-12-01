@@ -680,12 +680,21 @@ abstract class BudgetDao {
 
     @Query("SELECT * FROM budgets")
     abstract suspend fun getAll(): List<BudgetEntity>
+
+    @Query("DELETE FROM budgets WHERE category = :category")
+    abstract suspend fun delete(category: String)
 }
 
 @Dao
 abstract class ObligationDao {
     @Insert
     abstract suspend fun insert(obligation: ObligationEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract suspend fun upsert(obligation: ObligationEntity)
+
+    @Query("DELETE FROM obligations WHERE id = :id")
+    abstract suspend fun delete(id: String)
 
     @Query("SELECT * FROM obligations ORDER BY createdAt DESC")
     abstract suspend fun getAll(): List<ObligationEntity>

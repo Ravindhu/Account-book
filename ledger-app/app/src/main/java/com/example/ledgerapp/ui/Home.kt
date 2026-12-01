@@ -1,5 +1,7 @@
 package com.example.ledgerapp.ui
 
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -53,6 +55,8 @@ fun HomeContent(
     period: PeriodState,
     netWorthMinor: Long,
     onOpenFlow: (String) -> Unit,
+    dueCount: Int = 0,
+    onReviewDue: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val inPeriod = entriesInRange(entries, period.range())
@@ -67,6 +71,20 @@ fun HomeContent(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (dueCount > 0) {
+            AppCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "$dueCount recurring ${if (dueCount == 1) "entry" else "entries"} to confirm",
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        MutedText("Check each due date before it is posted.")
+                    }
+                    TextButton(onClick = onReviewDue) { Text("Review") }
+                }
+            }
+        }
         AppCard {
             MutedText("Net worth")
             Text(

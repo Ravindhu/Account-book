@@ -16,6 +16,9 @@ data class ObligationDraft(
     val cadence: Cadence,
     val dueDate: LocalDate,
     val accountId: String,
+    /** Set when editing an existing obligation; null for a new one. */
+    val id: String? = null,
+    val createdAt: Long? = null,
 )
 
 /** Next due date after a payment or a skip. Null for a one-time obligation, which then closes. */

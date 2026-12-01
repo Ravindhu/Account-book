@@ -26,6 +26,10 @@ fun SettingsScreen(
     onLockNow: () -> Unit,
     themeMode: ThemeMode,
     onSetTheme: (ThemeMode) -> Unit,
+    autoLockMinutes: Int,
+    onSetAutoLock: (Int) -> Unit,
+    blockCapture: Boolean,
+    onSetBlockCapture: (Boolean) -> Unit,
     onBack: () -> Unit,
 ) {
     Column(
@@ -76,6 +80,28 @@ fun SettingsScreen(
                     RadioButton(selected = themeMode == mode, onClick = { onSetTheme(mode) })
                     Text(label)
                 }
+            }
+        }
+        AppCard {
+            Text("Auto-lock", fontWeight = FontWeight.SemiBold)
+            MutedText("How long the app can be away before it asks for your fingerprint again.")
+            listOf(0 to "Immediately", 1 to "After 1 minute", 5 to "After 5 minutes", 15 to "After 15 minutes").forEach { (minutes, label) ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().clickable(enabled = lockOn) { onSetAutoLock(minutes) },
+                ) {
+                    RadioButton(selected = autoLockMinutes == minutes, onClick = { onSetAutoLock(minutes) }, enabled = lockOn)
+                    Text(label)
+                }
+            }
+        }
+        AppCard {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Block screenshots", fontWeight = FontWeight.SemiBold)
+                    MutedText("Hides the app in screenshots, screen recordings and the recent-apps preview.")
+                }
+                Switch(checked = blockCapture, onCheckedChange = onSetBlockCapture)
             }
         }
         MutedText("Currency (INR), financial year (April), reminder lead time (7 days) and pledge LTV warning (75%) are fixed in this build.")

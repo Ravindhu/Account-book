@@ -42,21 +42,37 @@ Written against the prototype in `prototype/index.html`. Not built or run yet: t
 agent sandbox cannot reach Google's Maven or Gradle hosts, so the first real build
 must be done with JDK 17 and Android SDK 35 (`./gradlew assembleDebug`).
 
-Ported:
-- Fingerprint / screen-lock unlock on every open (`MainActivity`, `ui/Lock.kt`).
-- Five-tab shell with Home, Accounts, Add, Reports, More (`ui/Shell.kt`).
-- Home: net worth, money-in and money-out tiles, period filter, rotating pie
-  with category names and an Unspent slice, recent entries (`ui/Home.kt`).
-- Money in / money out breakdown by category, then entries per category (`ui/Breakdown.kt`).
-- Add entry: category pick, then category-specific fields and notes (`ui/Add.kt`, `ui/Categories.kt`).
+Branch `android-prototype-port` holds the port. Pushing it was blocked (GitHub
+returned 403 for `Ravindhu/Account-book`); the commits are local until access is fixed.
 
-Not ported yet (present in the prototype only):
-assets (per-type inputs, deductions, net totals), inventory and real estate,
-borrowers (archive, reopen, give again), pledges, chit funds, PF, trading,
-business valuation, recurring entries, budgets, obligations, reminders and alerts,
-backup, settings, custom category builder, dark theme.
+All 14 prototype items are written:
+1. Assets: per-type inputs, deductions, net totals (`assets/`, `ui/AssetScreens.kt`).
+2. Inventory and real estate, pledges with loan-to-value warning (`inventory/`, `ui/InventoryScreens.kt`).
+3. Borrowers and loans: archive with reason, reopen, give loan again, repayments (`borrowers/`, `ui/BorrowerScreens.kt`).
+4. Pledges: lender picked from borrowers.
+5. Chit funds: monthly table, installment periods, minimum bid, foreman commission, best month, return colouring (`chits/`, `ui/ChitScreens.kt`).
+6. PF and trading: average-cost holdings, realised and unrealised gains (`trading/`, `ui/PfTradingScreens.kt`).
+7. Business: money sent in, valuations, business value in net worth (`business/`, `ui/BusinessScreens.kt`).
+8. Recurring entries: rules, due dates confirmed before posting; Home banner (`recurring/`, `ui/RecurringScreens.kt`).
+9. Budgets (spending read from the ledger) and obligations (Paid posts an expense, Skip needs a reason; edit and delete) (`budgets/`, `obligations/`, `ui/BudgetObligationScreens.kt`).
+10. Reminders and alerts: bell with count; obligations, recurring, loans, pledges within 7 days; stale valuations (`reminders/`, `ui/ReminderScreens.kt`).
+11. Backup: AES-256-GCM file with a PBKDF2 key from the user's password; restore shows counts before replacing; CSV export as a zip (`backup/`, `ui/BackupScreens.kt`).
+12. Settings: fingerprint lock toggle, lock now, auto-lock time, screenshot block, theme (`ui/SettingsScreen.kt`).
+13. Custom categories: name, expense or income, fields; used in every picker (`ui/CustomCategories.kt`, `ui/CategoryBuilderScreens.kt`).
+14. Dark theme: follows the phone or set to light or dark in Settings (`ui/Theme.kt`).
+
+Database: Room version 11 (SQLCipher), migrations 1→2 through 10→11 in `data/LedgerDatabase.kt`.
+Each migration must match its entity exactly, because `exportSchema = false`.
+
+Not built (gaps still open):
+- Budgets and obligations: no edit for budgets (setting a budget replaces it).
+- Placeholder settings from the prototype: reminder lead time (fixed at 7 days), pledge LTV warning (fixed at 75%), currency and financial year (fixed). These are stated on the Settings screen.
+- Organizer (foreman) view for chit funds (not in the 14 items).
+- Trades do not post to the cash ledger; pledges have no release flow.
+- USD amount label on entry forms still says ₹ in places.
+- `ledger-app/app-debug.apk` is a stale committed build; delete it.
+- Built-in categories cannot be renamed or archived.
 
 Deliberate choices to review (see DECISIONS.md):
 - If the phone has no fingerprint and no screen lock, the app opens without a prompt.
-- The Accounts screen's "view home" button is a no-op for now.
-- Amounts are summed in INR only; other currencies are stored but not totalled.
+- Auto-lock defaults to 5 minutes away; the lock is off until the user turns it on.

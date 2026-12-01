@@ -1,5 +1,7 @@
 package com.example.ledgerapp
 
+import android.view.WindowManager
+import android.os.SystemClock
 import android.database.SQLException
 import android.net.Uri
 import androidx.activity.result.contract.ActivityResultContracts
@@ -175,6 +177,9 @@ class MainActivity : FragmentActivity() {
     private var locked by mutableStateOf(true)
     private var lockOn by mutableStateOf(false)
     private var themeMode by mutableStateOf(ThemeMode.SYSTEM)
+    private var autoLockMinutes by mutableStateOf(5)
+    private var blockCapture by mutableStateOf(true)
+    private var stoppedAtMillis = 0L
     private var lockMessage by mutableStateOf("Unlock with your fingerprint or screen lock to continue.")
     private val period = PeriodState()
     private lateinit var database: LedgerDatabase
@@ -189,6 +194,9 @@ class MainActivity : FragmentActivity() {
                     ?: ThemeMode.SYSTEM.name,
             )
         }.getOrDefault(ThemeMode.SYSTEM)
+        autoLockMinutes = getSharedPreferences(PREFS, MODE_PRIVATE).getInt(KEY_AUTO_LOCK_MINUTES, 5)
+        blockCapture = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(KEY_BLOCK_CAPTURE, true)
+        applyCaptureBlock()
         try {
             database = LedgerDatabase.open(this, SecureStorageKey(this).getOrCreate())
         } catch (error: SecureStorageException) {
@@ -254,6 +262,12 @@ class MainActivity : FragmentActivity() {
                     onLockNow = ::lockNow,
                     themeMode = themeMode,
                     onSetTheme = ::setThemeMode,
+                    autoLockMinutes = autoLockMinutes,
+                    onSetAutoLock = ::setAutoLock,
+                    blockCapture = blockCapture,
+                    onSetBlockCapture = ::setBlockCapture,
+                    onDeleteBudget = ::deleteBudget,
+                    onDeleteObligation = ::deleteObligation,
                     backup = BackupUi(
                         hasRestoreFile = restoreFileState.value != null,
                         restorePreview = restorePreviewState.value,
@@ -283,13 +297,61 @@ class MainActivity : FragmentActivity() {
 
     override fun onStart() {
         super.onStart()
+        if (lockEnabled() && !locked && awayLongEnough()) locked = true
         if (locked) requireUnlock()
     }
 
     override fun onStop() {
         super.onStop()
-        // Lock again whenever the app leaves the screen, if the user turned the lock on.
-        locked = lockEnabled()
+        stoppedAtMillis = SystemClock.elapsedRealtime()
+    }
+
+    /** True once the app has been away for the auto-lock time. Zero means lock every time. */
+    private fun awayLongEnough(): Boolean =
+        SystemClock.elapsedRealtime() - stoppedAtMillis >= autoLockMinutes * 60_000L
+
+    private fun setAutoLock(minutes: Int) {
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putInt(KEY_AUTO_LOCK_MINUTES, minutes).apply()
+        autoLockMinutes = minutes
+    }
+
+    private fun setBlockCapture(enabled: Boolean) {
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(KEY_BLOCK_CAPTURE, enabled).apply()
+        blockCapture = enabled
+        applyCaptureBlock()
+    }
+
+    private fun applyCaptureBlock() {
+        if (blockCapture) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
+
+    private fun deleteBudget(category: String) {
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) { database.budgetDao().delete(category) }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not remove budget", error)
+                Toast.makeText(this@MainActivity, "The budget could not be removed.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun deleteObligation(id: String) {
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) { database.obligationDao().delete(id) }
+                loadAccounts()
+                Toast.makeText(this@MainActivity, "Obligation deleted.", Toast.LENGTH_SHORT).show()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not delete obligation", error)
+                Toast.makeText(this@MainActivity, "The obligation could not be deleted.", Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     private fun lockEnabled(): Boolean =
@@ -906,16 +968,16 @@ class MainActivity : FragmentActivity() {
         lifecycleScope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    database.obligationDao().insert(
+                    database.obligationDao().upsert(
                         ObligationEntity(
-                            id = UUID.randomUUID().toString(),
+                            id = draft.id ?: UUID.randomUUID().toString(),
                             title = draft.title.trim(),
                             category = draft.category,
                             amountMinor = parseRupees(draft.amountText),
                             cadence = draft.cadence.name,
                             dueDate = draft.dueDate.toString(),
                             accountId = draft.accountId,
-                            createdAt = System.currentTimeMillis(),
+                            createdAt = draft.createdAt ?: System.currentTimeMillis(),
                         ),
                     )
                 }
@@ -1312,6 +1374,8 @@ class MainActivity : FragmentActivity() {
         const val PREFS = "account_book"
         const val KEY_FINGERPRINT_LOCK = "fingerprint_lock"
         const val KEY_THEME_MODE = "theme_mode"
+        const val KEY_AUTO_LOCK_MINUTES = "auto_lock_minutes"
+        const val KEY_BLOCK_CAPTURE = "block_capture"
     }
 }
 
@@ -1373,6 +1437,12 @@ private fun AccountBookScreen(
     onSaveCategory: (CustomCategory) -> Unit,
     themeMode: ThemeMode,
     onSetTheme: (ThemeMode) -> Unit,
+    autoLockMinutes: Int,
+    onSetAutoLock: (Int) -> Unit,
+    blockCapture: Boolean,
+    onSetBlockCapture: (Boolean) -> Unit,
+    onDeleteBudget: (String) -> Unit,
+    onDeleteObligation: (String) -> Unit,
 ) {
     when {
         locked -> LockScreen(message = lockMessage, onAuthenticate = onAuthenticate)
@@ -1432,6 +1502,12 @@ private fun AccountBookScreen(
             onSaveCategory = onSaveCategory,
             themeMode = themeMode,
             onSetTheme = onSetTheme,
+            autoLockMinutes = autoLockMinutes,
+            onSetAutoLock = onSetAutoLock,
+            blockCapture = blockCapture,
+            onSetBlockCapture = onSetBlockCapture,
+            onDeleteBudget = onDeleteBudget,
+            onDeleteObligation = onDeleteObligation,
             accountsContent = {
                 AccountsScreen(accounts = accounts, onSaveAccount = onSaveAccount)
             },
