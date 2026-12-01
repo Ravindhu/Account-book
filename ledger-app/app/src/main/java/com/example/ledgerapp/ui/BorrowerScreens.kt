@@ -1,0 +1,274 @@
+package com.example.ledgerapp.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.unit.dp
+import com.example.ledgerapp.assets.AssetField
+import com.example.ledgerapp.assets.parseRupees
+import com.example.ledgerapp.borrowers.BorrowerRow
+import com.example.ledgerapp.borrowers.Direction
+import com.example.ledgerapp.data.LoanEntity
+
+private val BORROWER_FIELDS = listOf(
+    AssetField("name", FormField(FieldKind.TEXT, "Name", "e.g. Ravi (friend)")),
+    AssetField("direction", FormField(FieldKind.CHOICE, "Direction", options = listOf("Lent", "Borrowed"))),
+    AssetField("principal", FormField(FieldKind.AMOUNT, "Loan amount (₹)")),
+    AssetField("rate", FormField(FieldKind.TEXT, "Interest rate (% a year)", "Optional")),
+    AssetField("start", FormField(FieldKind.DATE, "Start date")),
+    AssetField("due", FormField(FieldKind.DATE, "Due date")),
+)
+
+private val LOAN_FIELDS = BORROWER_FIELDS.filter { it.key in setOf("principal", "rate", "start", "due") }
+
+@Composable
+fun BorrowersScreen(
+    rows: List<BorrowerRow>,
+    onOpen: (String) -> Unit,
+    onAdd: () -> Unit,
+    onBack: () -> Unit,
+) {
+    val active = rows.filter { !it.archived }
+    val lent = active.filter { it.direction == Direction.LENT }.sumOf { it.outstanding }
+    val owed = active.filter { it.direction == Direction.BORROWED }.sumOf { it.outstanding }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        ScreenHeader("Borrowers and loans", onBack)
+        AppCard {
+            Row(horizontalArrangement = Arrangement.SpaceBetween) {
+                Column {
+                    MutedText("Lent out")
+                    Text(formatInr(lent), color = IncomeGreen, fontWeight = FontWeight.SemiBold)
+                }
+                Column(horizontalAlignment = androidx.compose.ui.Alignment.End) {
+                    MutedText("Owed")
+                    Text(formatInr(owed), color = ExpenseRed, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            MutedText("Archived people are not counted.")
+        }
+        active.forEach { BorrowerCard(it, onOpen) }
+        if (active.isEmpty()) MutedText("No active borrowers yet.")
+        val archived = rows.filter { it.archived }
+        if (archived.isNotEmpty()) {
+            Text("Archived", fontWeight = FontWeight.SemiBold)
+            archived.forEach { BorrowerCard(it, onOpen) }
+        }
+        Button(onClick = onAdd, modifier = Modifier.fillMaxWidth()) { Text("+ New borrower") }
+    }
+}
+
+@Composable
+private fun BorrowerCard(row: BorrowerRow, onOpen: (String) -> Unit) {
+    AppCard(modifier = Modifier.clickable { onOpen(row.id) }) {
+        Row(horizontalArrangement = Arrangement.SpaceBetween) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(row.name, fontWeight = FontWeight.SemiBold)
+                val due = row.nextDue?.let { " · next due $it" } ?: ""
+                MutedText("${row.direction.label} · ${row.openLoans} open loan(s)$due")
+            }
+            Text(
+                formatInr(row.outstanding),
+                color = if (row.direction == Direction.LENT) IncomeGreen else ExpenseRed,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+    }
+}
+
+/** A form with a fixed set of fields, a validation message, and a Save button. */
+@Composable
+private fun SimpleForm(
+    title: String,
+    fields: List<AssetField>,
+    onBack: () -> Unit,
+    validate: (Map<String, String>) -> String?,
+    onSave: (Map<String, String>) -> Unit,
+) {
+    val values = remember(title) { mutableStateMapOf<String, String>() }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        ScreenHeader(title, onBack)
+        AppCard {
+            fields.forEach { asset ->
+                AssetFieldInput(asset.field, values[asset.key].orEmpty()) {
+                    values[asset.key] = it
+                    error = null
+                }
+                Spacer(Modifier.height(10.dp))
+            }
+        }
+        error?.let { Text(it, color = ExpenseRed) }
+        Button(
+            onClick = {
+                error = validate(values.toMap())
+                if (error == null) onSave(values.toMap())
+            },
+            modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColors(containerColor = Teal),
+        ) {
+            Text("Save")
+        }
+    }
+}
+
+private fun validateLoan(values: Map<String, String>): String? = when {
+    parseRupees(values["principal"]) <= 0L -> "Enter the loan amount."
+    else -> null
+}
+
+@Composable
+fun BorrowerFormScreen(onBack: () -> Unit, onSave: (Map<String, String>) -> Unit) {
+    SimpleForm(
+        title = "New borrower",
+        fields = BORROWER_FIELDS,
+        onBack = onBack,
+        validate = { values ->
+            when {
+                values["name"].orEmpty().isBlank() -> "Enter a name."
+                else -> validateLoan(values)
+            }
+        },
+        onSave = onSave,
+    )
+}
+
+@Composable
+fun LoanFormScreen(name: String, onBack: () -> Unit, onSave: (Map<String, String>) -> Unit) {
+    SimpleForm(
+        title = "Give loan again to $name",
+        fields = LOAN_FIELDS,
+        onBack = onBack,
+        validate = ::validateLoan,
+        onSave = onSave,
+    )
+}
+
+@Composable
+fun ArchiveFormScreen(name: String, onBack: () -> Unit, onSave: (String) -> Unit) {
+    SimpleForm(
+        title = "Archive $name",
+        fields = listOf(AssetField("reason", FormField(FieldKind.TEXT, "Reason for archiving", "e.g. Settled in cash"))),
+        onBack = onBack,
+        validate = { values -> if (values["reason"].orEmpty().isBlank()) "Enter a reason to archive." else null },
+        onSave = { onSave(it["reason"].orEmpty().trim()) },
+    )
+}
+
+@Composable
+fun BorrowerDetailScreen(
+    row: BorrowerRow,
+    loans: List<LoanEntity>,
+    onRepay: (loanId: String, amountText: String) -> Unit,
+    onGiveAgain: () -> Unit,
+    onArchive: () -> Unit,
+    onReopen: () -> Unit,
+    onBack: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        ScreenHeader(row.name, onBack)
+        AppCard {
+            MutedText(row.direction.label)
+            Text(formatInr(row.outstanding), style = androidx.compose.material3.MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+            MutedText("Outstanding across open loans")
+            if (row.archived) {
+                Text("Archived", color = ExpenseRed, fontWeight = FontWeight.SemiBold)
+                row.archiveReason?.let { MutedText("Reason: $it") }
+            }
+        }
+        Text("Loans", fontWeight = FontWeight.SemiBold)
+        loans.forEach { loan ->
+            LoanCard(loan, onRepay)
+        }
+        if (loans.isEmpty()) MutedText("No loans recorded.")
+        if (row.archived) {
+            Button(onClick = onReopen, modifier = Modifier.fillMaxWidth()) { Text("Reopen") }
+        } else {
+            Button(
+                onClick = onGiveAgain,
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(containerColor = Teal),
+            ) { Text("Give loan again") }
+            OutlinedButton(onClick = onArchive, modifier = Modifier.fillMaxWidth()) { Text("Archive") }
+        }
+    }
+}
+
+@Composable
+private fun LoanCard(loan: LoanEntity, onRepay: (String, String) -> Unit) {
+    var amount by remember(loan.id) { mutableStateOf("") }
+    val open = loan.status == "OPEN"
+    AppCard {
+        Row(horizontalArrangement = Arrangement.SpaceBetween) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Principal ${formatInr(loan.principalMinor)}")
+                MutedText(
+                    buildString {
+                        if (loan.rate.isNotBlank()) append("${loan.rate}% a year · ")
+                        if (loan.dueDate.isNotBlank()) append("due ${loan.dueDate}") else append("no due date")
+                    },
+                )
+            }
+            Column(horizontalAlignment = androidx.compose.ui.Alignment.End) {
+                Text(formatInr(loan.outstandingMinor), fontWeight = FontWeight.SemiBold)
+                MutedText(if (open) "open" else "closed")
+            }
+        }
+        if (open) {
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = amount,
+                    onValueChange = { amount = it },
+                    label = { Text("Repayment (₹)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.weight(1f),
+                )
+                Button(onClick = { onRepay(loan.id, amount); amount = "" }) { Text("Record") }
+            }
+        }
+    }
+}

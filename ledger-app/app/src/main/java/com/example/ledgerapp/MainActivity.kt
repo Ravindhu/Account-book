@@ -84,6 +84,10 @@ import com.example.ledgerapp.data.EntryRow
 import com.example.ledgerapp.data.AssetEntity
 import com.example.ledgerapp.data.InventoryEntity
 import com.example.ledgerapp.data.PledgeEntity
+import com.example.ledgerapp.data.BorrowerEntity
+import com.example.ledgerapp.data.LoanEntity
+import com.example.ledgerapp.borrowers.repaymentOutstanding
+import com.example.ledgerapp.assets.parseRupees
 import com.example.ledgerapp.inventory.InventoryKind
 import com.example.ledgerapp.assets.encodeAssetFields as encodeFields
 import com.example.ledgerapp.assets.AssetType
@@ -103,6 +107,8 @@ class MainActivity : FragmentActivity() {
     private val assets = mutableStateListOf<AssetEntity>()
     private val inventory = mutableStateListOf<InventoryEntity>()
     private val pledges = mutableStateListOf<PledgeEntity>()
+    private val borrowers = mutableStateListOf<BorrowerEntity>()
+    private val loans = mutableStateListOf<LoanEntity>()
     private var netWorth by mutableStateOf(0L)
     private var isLoading by mutableStateOf(true)
     private var storageError by mutableStateOf<String?>(null)
@@ -136,6 +142,13 @@ class MainActivity : FragmentActivity() {
                     onSaveAsset = ::saveAsset,
                     inventory = inventory,
                     pledges = pledges,
+                    borrowers = borrowers,
+                    loans = loans,
+                    onSaveBorrower = ::saveBorrower,
+                    onSaveLoan = ::saveLoan,
+                    onRepay = ::recordRepayment,
+                    onArchive = { id, reason -> setBorrowerArchived(id, reason) },
+                    onReopen = { id -> setBorrowerArchived(id, null) },
                     onSaveInventory = ::saveInventory,
                     onSavePledge = ::savePledge,
                     onAuthenticate = ::requireUnlock,
@@ -352,6 +365,102 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    private fun saveBorrower(values: Map<String, String>) {
+        lifecycleScope.launch {
+            try {
+                val borrowerId = UUID.randomUUID().toString()
+                val direction = if (values["direction"] == "Borrowed") "BORROWED" else "LENT"
+                withContext(Dispatchers.IO) {
+                    database.borrowerDao().insert(
+                        BorrowerEntity(
+                            id = borrowerId,
+                            direction = direction,
+                            name = values["name"].orEmpty().trim(),
+                            status = "ACTIVE",
+                            archiveReason = null,
+                            createdAt = System.currentTimeMillis(),
+                        ),
+                    )
+                    database.loanDao().insert(loanFrom(borrowerId, values))
+                }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not save borrower", error)
+                Toast.makeText(this@MainActivity, "The borrower could not be saved. Check device storage.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun saveLoan(borrowerId: String, values: Map<String, String>) {
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) { database.loanDao().insert(loanFrom(borrowerId, values)) }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not save loan", error)
+                Toast.makeText(this@MainActivity, "The loan could not be saved. Check device storage.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun loanFrom(borrowerId: String, values: Map<String, String>): LoanEntity {
+        val principal = parseRupees(values["principal"])
+        return LoanEntity(
+            id = UUID.randomUUID().toString(),
+            borrowerId = borrowerId,
+            principalMinor = principal,
+            outstandingMinor = principal,
+            rate = values["rate"].orEmpty().trim(),
+            startDate = values["start"].orEmpty(),
+            dueDate = values["due"].orEmpty(),
+            status = "OPEN",
+            createdAt = System.currentTimeMillis(),
+        )
+    }
+
+    private fun recordRepayment(loanId: String, amountText: String) {
+        val loan = loans.firstOrNull { it.id == loanId } ?: return
+        val amount = parseRupees(amountText)
+        if (amount <= 0L) {
+            Toast.makeText(this, "Enter the repayment amount.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val left = repaymentOutstanding(loan.outstandingMinor, amount)
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    database.loanDao().update(
+                        loan.copy(outstandingMinor = left, status = if (left == 0L) "CLOSED" else "OPEN"),
+                    )
+                }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not record repayment", error)
+                Toast.makeText(this@MainActivity, "The repayment could not be saved.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun setBorrowerArchived(borrowerId: String, reason: String?) {
+        val borrower = borrowers.firstOrNull { it.id == borrowerId } ?: return
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    database.borrowerDao().update(
+                        borrower.copy(
+                            status = if (reason == null) "ACTIVE" else "ARCHIVED",
+                            archiveReason = reason,
+                        ),
+                    )
+                }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not update borrower", error)
+                Toast.makeText(this@MainActivity, "The change could not be saved.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     private suspend fun loadAccounts() {
         try {
             val (loadedAccounts, loadedEntries, foreign) = withContext(Dispatchers.IO) {
@@ -375,6 +484,12 @@ class MainActivity : FragmentActivity() {
             inventory.addAll(loadedInventory)
             pledges.clear()
             pledges.addAll(loadedPledges)
+            val loadedBorrowers = withContext(Dispatchers.IO) { database.borrowerDao().getAll() }
+            val loadedLoans = withContext(Dispatchers.IO) { database.loanDao().getAll() }
+            borrowers.clear()
+            borrowers.addAll(loadedBorrowers)
+            loans.clear()
+            loans.addAll(loadedLoans)
             netWorth = netWorthMinor(loadedAccounts, foreign)
             storageError = null
         } catch (error: SQLException) {
@@ -494,6 +609,13 @@ private fun AccountBookScreen(
     pledges: List<PledgeEntity>,
     onSaveInventory: (InventoryKind, String, Map<String, String>) -> Unit,
     onSavePledge: (String, Map<String, String>) -> Unit,
+    borrowers: List<BorrowerEntity>,
+    loans: List<LoanEntity>,
+    onSaveBorrower: (Map<String, String>) -> Unit,
+    onSaveLoan: (String, Map<String, String>) -> Unit,
+    onRepay: (String, String) -> Unit,
+    onArchive: (String, String) -> Unit,
+    onReopen: (String) -> Unit,
 ) {
     when {
         locked -> LockScreen(message = lockMessage, onAuthenticate = onAuthenticate)
@@ -515,6 +637,13 @@ private fun AccountBookScreen(
             pledges = pledges,
             onSaveInventory = onSaveInventory,
             onSavePledge = onSavePledge,
+            borrowers = borrowers,
+            loans = loans,
+            onSaveBorrower = onSaveBorrower,
+            onSaveLoan = onSaveLoan,
+            onRepay = onRepay,
+            onArchive = onArchive,
+            onReopen = onReopen,
             accountsContent = {
                 AccountsScreen(accounts = accounts, onSaveAccount = onSaveAccount)
             },

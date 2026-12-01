@@ -8,6 +8,7 @@ import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.Insert
+import androidx.room.Update
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.migration.Migration
@@ -85,6 +86,29 @@ data class PledgeEntity(
     val lender: String,
     val itemId: String,
     val fieldsJson: String,
+    val createdAt: Long,
+)
+
+@Entity(tableName = "borrowers")
+data class BorrowerEntity(
+    @PrimaryKey val id: String,
+    val direction: String,
+    val name: String,
+    val status: String,
+    val archiveReason: String?,
+    val createdAt: Long,
+)
+
+@Entity(tableName = "loans")
+data class LoanEntity(
+    @PrimaryKey val id: String,
+    val borrowerId: String,
+    val principalMinor: Long,
+    val outstandingMinor: Long,
+    val rate: String,
+    val startDate: String,
+    val dueDate: String,
+    val status: String,
     val createdAt: Long,
 )
 
@@ -347,6 +371,46 @@ abstract class PledgeDao {
     abstract suspend fun getAll(): List<PledgeEntity>
 }
 
+val MIGRATION_4_5 = object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `borrowers` (`id` TEXT NOT NULL, `direction` TEXT NOT NULL, " +
+                "`name` TEXT NOT NULL, `status` TEXT NOT NULL, `archiveReason` TEXT, " +
+                "`createdAt` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `loans` (`id` TEXT NOT NULL, `borrowerId` TEXT NOT NULL, " +
+                "`principalMinor` INTEGER NOT NULL, `outstandingMinor` INTEGER NOT NULL, " +
+                "`rate` TEXT NOT NULL, `startDate` TEXT NOT NULL, `dueDate` TEXT NOT NULL, " +
+                "`status` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        )
+    }
+}
+
+@Dao
+abstract class BorrowerDao {
+    @Insert
+    abstract suspend fun insert(borrower: BorrowerEntity)
+
+    @Update
+    abstract suspend fun update(borrower: BorrowerEntity)
+
+    @Query("SELECT * FROM borrowers ORDER BY createdAt")
+    abstract suspend fun getAll(): List<BorrowerEntity>
+}
+
+@Dao
+abstract class LoanDao {
+    @Insert
+    abstract suspend fun insert(loan: LoanEntity)
+
+    @Update
+    abstract suspend fun update(loan: LoanEntity)
+
+    @Query("SELECT * FROM loans ORDER BY createdAt")
+    abstract suspend fun getAll(): List<LoanEntity>
+}
+
 @Database(
     entities = [
         AccountEntity::class,
@@ -355,8 +419,10 @@ abstract class PledgeDao {
         AssetEntity::class,
         InventoryEntity::class,
         PledgeEntity::class,
+        BorrowerEntity::class,
+        LoanEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = false,
 )
 abstract class LedgerDatabase : RoomDatabase() {
@@ -368,6 +434,10 @@ abstract class LedgerDatabase : RoomDatabase() {
 
     abstract fun pledgeDao(): PledgeDao
 
+    abstract fun borrowerDao(): BorrowerDao
+
+    abstract fun loanDao(): LoanDao
+
     companion object {
         fun open(context: Context, passphrase: ByteArray): LedgerDatabase {
             System.loadLibrary("sqlcipher")
@@ -377,7 +447,7 @@ abstract class LedgerDatabase : RoomDatabase() {
                 "account-book.db",
             )
                 .openHelperFactory(SupportOpenHelperFactory(passphrase))
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .build()
         }
     }

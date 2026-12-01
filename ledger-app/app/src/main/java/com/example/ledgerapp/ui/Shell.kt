@@ -28,6 +28,10 @@ import androidx.compose.ui.unit.dp
 import com.example.ledgerapp.assets.AssetType
 import com.example.ledgerapp.data.AccountWithBalance
 import com.example.ledgerapp.data.AssetEntity
+import com.example.ledgerapp.data.LoanEntity
+import com.example.ledgerapp.data.BorrowerEntity
+import com.example.ledgerapp.borrowers.borrowerRows
+import com.example.ledgerapp.borrowers.repaymentOutstanding
 import com.example.ledgerapp.data.InventoryEntity
 import com.example.ledgerapp.data.PledgeEntity
 import com.example.ledgerapp.inventory.InventoryKind
@@ -50,6 +54,11 @@ sealed class Route {
     data class InvDetail(val id: String) : Route()
     data object Pledges : Route()
     data object PledgeNew : Route()
+    data object Borrowers : Route()
+    data object BorrowerNew : Route()
+    data class BorrowerDetail(val id: String) : Route()
+    data class BorrowerArchive(val id: String) : Route()
+    data class BorrowerLoanNew(val id: String) : Route()
 }
 
 enum class AppTab(val label: String, val glyph: String) {
@@ -82,6 +91,13 @@ fun AppShell(
     onSaveAsset: (AssetType, String, Map<String, String>) -> Unit,
     inventory: List<InventoryEntity>,
     pledges: List<PledgeEntity>,
+    borrowers: List<BorrowerEntity>,
+    loans: List<LoanEntity>,
+    onSaveBorrower: (Map<String, String>) -> Unit,
+    onSaveLoan: (String, Map<String, String>) -> Unit,
+    onRepay: (String, String) -> Unit,
+    onArchive: (String, String) -> Unit,
+    onReopen: (String) -> Unit,
     onSaveInventory: (InventoryKind, String, Map<String, String>) -> Unit,
     onSavePledge: (String, Map<String, String>) -> Unit,
     onSaveCategoryEntry: (
@@ -135,6 +151,7 @@ fun AppShell(
                         onAssets = { route = Route.Assets },
                         onInventory = { route = Route.Inventory },
                         onPledges = { route = Route.Pledges },
+                        onBorrowers = { route = Route.Borrowers },
                         onComing = { title, body -> route = Route.Coming(title, body) },
                     )
                 }
@@ -232,6 +249,57 @@ fun AppShell(
                         route = Route.Pledges
                     },
                 )
+                Route.Borrowers -> BorrowersScreen(
+                    rows = borrowerRows(borrowers, loans),
+                    onOpen = { id -> route = Route.BorrowerDetail(id) },
+                    onAdd = { route = Route.BorrowerNew },
+                    onBack = { route = Route.Tabs },
+                )
+                Route.BorrowerNew -> BorrowerFormScreen(
+                    onBack = { route = Route.Borrowers },
+                    onSave = { values ->
+                        onSaveBorrower(values)
+                        route = Route.Borrowers
+                    },
+                )
+                is Route.BorrowerDetail -> {
+                    val row = borrowerRows(borrowers, loans).firstOrNull { it.id == current.id }
+                    if (row == null) {
+                        ComingScreen("Borrower", "This person is no longer available.", onBack = { route = Route.Borrowers })
+                    } else {
+                        BorrowerDetailScreen(
+                            row = row,
+                            loans = loans.filter { it.borrowerId == row.id }.sortedByDescending { it.createdAt },
+                            onRepay = onRepay,
+                            onGiveAgain = { route = Route.BorrowerLoanNew(row.id) },
+                            onArchive = { route = Route.BorrowerArchive(row.id) },
+                            onReopen = { onReopen(row.id) },
+                            onBack = { route = Route.Borrowers },
+                        )
+                    }
+                }
+                is Route.BorrowerLoanNew -> {
+                    val name = borrowers.firstOrNull { it.id == current.id }?.name.orEmpty()
+                    LoanFormScreen(
+                        name = name,
+                        onBack = { route = Route.BorrowerDetail(current.id) },
+                        onSave = { values ->
+                            onSaveLoan(current.id, values)
+                            route = Route.BorrowerDetail(current.id)
+                        },
+                    )
+                }
+                is Route.BorrowerArchive -> {
+                    val name = borrowers.firstOrNull { it.id == current.id }?.name.orEmpty()
+                    ArchiveFormScreen(
+                        name = name,
+                        onBack = { route = Route.BorrowerDetail(current.id) },
+                        onSave = { reason ->
+                            onArchive(current.id, reason)
+                            route = Route.Borrowers
+                        },
+                    )
+                }
                 is Route.Coming -> ComingScreen(
                     title = current.title,
                     body = current.body,
@@ -270,6 +338,7 @@ fun MoreScreen(
     onAssets: () -> Unit,
     onInventory: () -> Unit,
     onPledges: () -> Unit,
+    onBorrowers: () -> Unit,
     onComing: (String, String) -> Unit,
 ) {
     Column(
@@ -280,7 +349,7 @@ fun MoreScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("More", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-        LinkList(listOf("Assets" to onAssets, "Inventory and real estate" to onInventory, "Pledges" to onPledges))
+        LinkList(listOf("Assets" to onAssets, "Inventory and real estate" to onInventory, "Pledges" to onPledges, "Borrowers and loans" to onBorrowers))
         LinkList(
             COMING_MORE.map { title ->
                 title to { onComing(title, "This section is not in this build yet.") }
