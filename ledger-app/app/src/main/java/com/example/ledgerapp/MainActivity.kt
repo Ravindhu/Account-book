@@ -26,8 +26,11 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
@@ -188,6 +191,8 @@ private fun AccountBookScreen(
     storageError: String?,
     onSaveAccount: (String, AccountType, Money) -> Unit,
 ) {
+    var selectedScreen by rememberSaveable { mutableStateOf(AppScreen.HOME) }
+
     MaterialTheme {
         Surface(
             modifier = Modifier
@@ -198,10 +203,41 @@ private fun AccountBookScreen(
                 isLoading -> LoadingScreen()
                 storageError != null -> StorageErrorScreen(storageError)
                 accounts.isEmpty() -> AccountSetupScreen(onSaveAccount)
-                else -> AccountsScreen(accounts, onSaveAccount)
+                else -> Scaffold(
+                    bottomBar = {
+                        NavigationBar {
+                            AppScreen.entries.forEach { screen ->
+                                NavigationBarItem(
+                                    selected = selectedScreen == screen,
+                                    onClick = { selectedScreen = screen },
+                                    icon = {},
+                                    label = { Text(screen.label) },
+                                )
+                            }
+                        }
+                    },
+                ) { contentPadding ->
+                    when (selectedScreen) {
+                        AppScreen.HOME -> HomeScreen(
+                            accounts = accounts,
+                            onViewAccounts = { selectedScreen = AppScreen.ACCOUNTS },
+                            modifier = Modifier.padding(contentPadding),
+                        )
+                        AppScreen.ACCOUNTS -> AccountsScreen(
+                            accounts = accounts,
+                            onSaveAccount = onSaveAccount,
+                            modifier = Modifier.padding(contentPadding),
+                        )
+                    }
+                }
             }
         }
     }
+}
+
+private enum class AppScreen(val label: String) {
+    HOME("Home"),
+    ACCOUNTS("Accounts"),
 }
 
 @androidx.compose.runtime.Composable
@@ -347,6 +383,7 @@ private fun AccountSetupScreen(onSaveAccount: (String, AccountType, Money) -> Un
 private fun AccountsScreen(
     accounts: List<AccountWithBalance>,
     onSaveAccount: (String, AccountType, Money) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     var isAddingAccount by rememberSaveable { mutableStateOf(false) }
     if (isAddingAccount) {
@@ -357,7 +394,7 @@ private fun AccountsScreen(
         return
     }
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxSize()
             .padding(horizontal = 24.dp, vertical = 32.dp),
     ) {
@@ -407,6 +444,62 @@ private fun AccountsScreen(
                 .padding(top = 16.dp),
         ) {
             Text("Add account")
+        }
+    }
+}
+
+@androidx.compose.runtime.Composable
+private fun HomeScreen(
+    accounts: List<AccountWithBalance>,
+    onViewAccounts: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val balancesByCurrency = accounts
+        .groupBy { it.account.currency }
+        .mapValues { (_, rows) -> rows.sumOf { it.balanceMinor } }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(horizontal = 24.dp, vertical = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Text("Home", style = MaterialTheme.typography.headlineMedium)
+        Text(
+            "Your account book is set up.",
+            style = MaterialTheme.typography.bodyLarge,
+        )
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+            ),
+        ) {
+            Column(modifier = Modifier.padding(20.dp)) {
+                Text("Accounts", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    accounts.size.toString(),
+                    modifier = Modifier.padding(top = 8.dp),
+                    style = MaterialTheme.typography.headlineLarge,
+                )
+                balancesByCurrency.forEach { (currency, balance) ->
+                    Text(
+                        "$currency ${formatMinorUnits(balance)}",
+                        modifier = Modifier.padding(top = 8.dp),
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                }
+            }
+        }
+        Text(
+            "Next, you can start recording income and expenses.",
+            style = MaterialTheme.typography.bodyLarge,
+        )
+        OutlinedButton(
+            onClick = onViewAccounts,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text("View accounts")
         }
     }
 }
