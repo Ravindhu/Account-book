@@ -112,6 +112,23 @@ data class LoanEntity(
     val createdAt: Long,
 )
 
+@Entity(tableName = "chits")
+data class ChitEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val monthly: Long,
+    val every: Int,
+    val paid: Int,
+    val total: Int,
+    val prize: Long,
+    val wonMonth: Int,
+    val minBid: Double,
+    val commPct: Double,
+    val bidPct: Double?,
+    val assumedBid: Double?,
+    val createdAt: Long,
+)
+
 data class AccountWithBalance(
     @Embedded val account: AccountEntity,
     val balanceMinor: Long,
@@ -411,6 +428,30 @@ abstract class LoanDao {
     abstract suspend fun getAll(): List<LoanEntity>
 }
 
+val MIGRATION_5_6 = object : Migration(5, 6) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `chits` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, " +
+                "`monthly` INTEGER NOT NULL, `every` INTEGER NOT NULL, `paid` INTEGER NOT NULL, " +
+                "`total` INTEGER NOT NULL, `prize` INTEGER NOT NULL, `wonMonth` INTEGER NOT NULL, " +
+                "`minBid` REAL NOT NULL, `commPct` REAL NOT NULL, `bidPct` REAL, `assumedBid` REAL, " +
+                "`createdAt` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        )
+    }
+}
+
+@Dao
+abstract class ChitDao {
+    @Insert
+    abstract suspend fun insert(chit: ChitEntity)
+
+    @Update
+    abstract suspend fun update(chit: ChitEntity)
+
+    @Query("SELECT * FROM chits ORDER BY createdAt")
+    abstract suspend fun getAll(): List<ChitEntity>
+}
+
 @Database(
     entities = [
         AccountEntity::class,
@@ -421,8 +462,9 @@ abstract class LoanDao {
         PledgeEntity::class,
         BorrowerEntity::class,
         LoanEntity::class,
+        ChitEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = false,
 )
 abstract class LedgerDatabase : RoomDatabase() {
@@ -438,6 +480,8 @@ abstract class LedgerDatabase : RoomDatabase() {
 
     abstract fun loanDao(): LoanDao
 
+    abstract fun chitDao(): ChitDao
+
     companion object {
         fun open(context: Context, passphrase: ByteArray): LedgerDatabase {
             System.loadLibrary("sqlcipher")
@@ -447,7 +491,7 @@ abstract class LedgerDatabase : RoomDatabase() {
                 "account-book.db",
             )
                 .openHelperFactory(SupportOpenHelperFactory(passphrase))
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .build()
         }
     }

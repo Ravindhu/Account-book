@@ -86,8 +86,11 @@ import com.example.ledgerapp.data.InventoryEntity
 import com.example.ledgerapp.data.PledgeEntity
 import com.example.ledgerapp.data.BorrowerEntity
 import com.example.ledgerapp.data.LoanEntity
+import com.example.ledgerapp.data.ChitEntity
+
 import com.example.ledgerapp.borrowers.repaymentOutstanding
 import com.example.ledgerapp.assets.parseRupees
+
 import com.example.ledgerapp.inventory.InventoryKind
 import com.example.ledgerapp.assets.encodeAssetFields as encodeFields
 import com.example.ledgerapp.assets.AssetType
@@ -109,6 +112,7 @@ class MainActivity : FragmentActivity() {
     private val pledges = mutableStateListOf<PledgeEntity>()
     private val borrowers = mutableStateListOf<BorrowerEntity>()
     private val loans = mutableStateListOf<LoanEntity>()
+    private val chits = mutableStateListOf<ChitEntity>()
     private var netWorth by mutableStateOf(0L)
     private var isLoading by mutableStateOf(true)
     private var storageError by mutableStateOf<String?>(null)
@@ -149,6 +153,10 @@ class MainActivity : FragmentActivity() {
                     onRepay = ::recordRepayment,
                     onArchive = { id, reason -> setBorrowerArchived(id, reason) },
                     onReopen = { id -> setBorrowerArchived(id, null) },
+                    chits = chits,
+                    onSaveChit = ::saveChit,
+                    onMarkChitPaid = ::markChitPaid,
+                    onRecordPrize = ::recordChitPrize,
                     onSaveInventory = ::saveInventory,
                     onSavePledge = ::savePledge,
                     onAuthenticate = ::requireUnlock,
@@ -461,6 +469,72 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    private fun saveChit(values: Map<String, String>) {
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    database.chitDao().insert(
+                        ChitEntity(
+                            id = UUID.randomUUID().toString(),
+                            name = values["name"].orEmpty().trim(),
+                            monthly = parseRupees(values["monthly"]),
+                            every = values["every"]?.filter { it.isDigit() }?.toIntOrNull() ?: 1,
+                            paid = values["paid"]?.toIntOrNull() ?: 0,
+                            total = values["total"]?.toIntOrNull() ?: 0,
+                            prize = 0L,
+                            wonMonth = 0,
+                            minBid = values["minBid"]?.toDoubleOrNull() ?: 1.0,
+                            commPct = values["commPct"]?.toDoubleOrNull() ?: 0.0,
+                            bidPct = null,
+                            assumedBid = values["assumedBid"]?.toDoubleOrNull(),
+                            createdAt = System.currentTimeMillis(),
+                        ),
+                    )
+                }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not save chit", error)
+                Toast.makeText(this@MainActivity, "The chit could not be saved. Check device storage.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun markChitPaid(id: String) {
+        val chit = chits.firstOrNull { it.id == id } ?: return
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    database.chitDao().update(chit.copy(paid = (chit.paid + 1).coerceAtMost(chit.total)))
+                }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not record installment", error)
+                Toast.makeText(this@MainActivity, "The installment could not be saved.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun recordChitPrize(id: String, values: Map<String, String>) {
+        val chit = chits.firstOrNull { it.id == id } ?: return
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    database.chitDao().update(
+                        chit.copy(
+                            prize = parseRupees(values["prize"]),
+                            wonMonth = values["installment"]?.toIntOrNull() ?: 0,
+                            bidPct = values["bid"]?.toDoubleOrNull(),
+                        ),
+                    )
+                }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not record prize", error)
+                Toast.makeText(this@MainActivity, "The prize could not be saved.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     private suspend fun loadAccounts() {
         try {
             val (loadedAccounts, loadedEntries, foreign) = withContext(Dispatchers.IO) {
@@ -490,6 +564,9 @@ class MainActivity : FragmentActivity() {
             borrowers.addAll(loadedBorrowers)
             loans.clear()
             loans.addAll(loadedLoans)
+            val loadedChits = withContext(Dispatchers.IO) { database.chitDao().getAll() }
+            chits.clear()
+            chits.addAll(loadedChits)
             netWorth = netWorthMinor(loadedAccounts, foreign)
             storageError = null
         } catch (error: SQLException) {
@@ -616,6 +693,10 @@ private fun AccountBookScreen(
     onRepay: (String, String) -> Unit,
     onArchive: (String, String) -> Unit,
     onReopen: (String) -> Unit,
+    chits: List<ChitEntity>,
+    onSaveChit: (Map<String, String>) -> Unit,
+    onMarkChitPaid: (String) -> Unit,
+    onRecordPrize: (String, Map<String, String>) -> Unit,
 ) {
     when {
         locked -> LockScreen(message = lockMessage, onAuthenticate = onAuthenticate)
@@ -644,6 +725,10 @@ private fun AccountBookScreen(
             onRepay = onRepay,
             onArchive = onArchive,
             onReopen = onReopen,
+            chits = chits,
+            onSaveChit = onSaveChit,
+            onMarkChitPaid = onMarkChitPaid,
+            onRecordPrize = onRecordPrize,
             accountsContent = {
                 AccountsScreen(accounts = accounts, onSaveAccount = onSaveAccount)
             },

@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import com.example.ledgerapp.assets.AssetType
 import com.example.ledgerapp.data.AccountWithBalance
 import com.example.ledgerapp.data.AssetEntity
+import com.example.ledgerapp.data.ChitEntity
 import com.example.ledgerapp.data.LoanEntity
 import com.example.ledgerapp.data.BorrowerEntity
 import com.example.ledgerapp.borrowers.borrowerRows
@@ -59,6 +60,10 @@ sealed class Route {
     data class BorrowerDetail(val id: String) : Route()
     data class BorrowerArchive(val id: String) : Route()
     data class BorrowerLoanNew(val id: String) : Route()
+    data object Chits : Route()
+    data object ChitNew : Route()
+    data class ChitDetail(val id: String) : Route()
+    data class ChitPrize(val id: String) : Route()
 }
 
 enum class AppTab(val label: String, val glyph: String) {
@@ -98,6 +103,10 @@ fun AppShell(
     onRepay: (String, String) -> Unit,
     onArchive: (String, String) -> Unit,
     onReopen: (String) -> Unit,
+    chits: List<ChitEntity>,
+    onSaveChit: (Map<String, String>) -> Unit,
+    onMarkChitPaid: (String) -> Unit,
+    onRecordPrize: (String, Map<String, String>) -> Unit,
     onSaveInventory: (InventoryKind, String, Map<String, String>) -> Unit,
     onSavePledge: (String, Map<String, String>) -> Unit,
     onSaveCategoryEntry: (
@@ -152,6 +161,7 @@ fun AppShell(
                         onInventory = { route = Route.Inventory },
                         onPledges = { route = Route.Pledges },
                         onBorrowers = { route = Route.Borrowers },
+                        onChits = { route = Route.Chits },
                         onComing = { title, body -> route = Route.Coming(title, body) },
                     )
                 }
@@ -301,6 +311,47 @@ fun AppShell(
                         },
                     )
                 }
+                Route.Chits -> ChitsScreen(
+                    chits = chits,
+                    onOpen = { id -> route = Route.ChitDetail(id) },
+                    onAdd = { route = Route.ChitNew },
+                    onBack = { route = Route.Tabs },
+                )
+                Route.ChitNew -> ChitFormScreen(
+                    onBack = { route = Route.Chits },
+                    onSave = { values ->
+                        onSaveChit(values)
+                        route = Route.Chits
+                    },
+                )
+                is Route.ChitDetail -> {
+                    val chit = chits.firstOrNull { it.id == current.id }
+                    if (chit == null) {
+                        ComingScreen("Chit", "This chit is no longer available.", onBack = { route = Route.Chits })
+                    } else {
+                        ChitDetailScreen(
+                            chit = chit,
+                            onMarkPaid = { onMarkChitPaid(chit.id) },
+                            onRecordPrize = { route = Route.ChitPrize(chit.id) },
+                            onBack = { route = Route.Chits },
+                        )
+                    }
+                }
+                is Route.ChitPrize -> {
+                    val chit = chits.firstOrNull { it.id == current.id }
+                    if (chit == null) {
+                        ComingScreen("Chit", "This chit is no longer available.", onBack = { route = Route.Chits })
+                    } else {
+                        PrizeFormScreen(
+                            chit = chit,
+                            onBack = { route = Route.ChitDetail(chit.id) },
+                            onSave = { values ->
+                                onRecordPrize(chit.id, values)
+                                route = Route.ChitDetail(chit.id)
+                            },
+                        )
+                    }
+                }
                 is Route.Coming -> ComingScreen(
                     title = current.title,
                     body = current.body,
@@ -340,6 +391,7 @@ fun MoreScreen(
     onInventory: () -> Unit,
     onPledges: () -> Unit,
     onBorrowers: () -> Unit,
+    onChits: () -> Unit,
     onComing: (String, String) -> Unit,
 ) {
     Column(
@@ -350,7 +402,7 @@ fun MoreScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("More", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-        LinkList(listOf("Assets" to onAssets, "Inventory and real estate" to onInventory, "Pledges" to onPledges, "Borrowers and loans" to onBorrowers))
+        LinkList(listOf("Assets" to onAssets, "Inventory and real estate" to onInventory, "Pledges" to onPledges, "Borrowers and loans" to onBorrowers, "Chit funds" to onChits))
         LinkList(
             COMING_MORE.map { title ->
                 title to { onComing(title, "This section is not in this build yet.") }

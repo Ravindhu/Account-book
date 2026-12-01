@@ -107,7 +107,7 @@ private fun BorrowerCard(row: BorrowerRow, onOpen: (String) -> Unit) {
 
 /** A form with a fixed set of fields, a validation message, and a Save button. */
 @Composable
-private fun SimpleForm(
+fun SimpleForm(
     title: String,
     fields: List<AssetField>,
     onBack: () -> Unit,
