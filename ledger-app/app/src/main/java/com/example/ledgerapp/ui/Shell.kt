@@ -40,6 +40,7 @@ import com.example.ledgerapp.recurring.netPerMonthMinor
 import com.example.ledgerapp.data.BudgetEntity
 import com.example.ledgerapp.data.ObligationEntity
 import com.example.ledgerapp.budgets.budgetRows
+import com.example.ledgerapp.reminders.buildReminders
 import com.example.ledgerapp.obligations.ObligationDraft
 import java.time.YearMonth
 import com.example.ledgerapp.data.PfEntity
@@ -94,6 +95,7 @@ sealed class Route {
     data object BudgetNew : Route()
     data object Obligations : Route()
     data object ObligationNew : Route()
+    data object Reminders : Route()
 }
 
 enum class AppTab(val label: String, val glyph: String) {
@@ -105,7 +107,7 @@ enum class AppTab(val label: String, val glyph: String) {
 }
 
 val COMING_REPORTS = listOf("Net worth history", "Asset summary", "Yearly summary")
-val COMING_MORE = listOf("Reminders", "Backup", "Settings")
+val COMING_MORE = listOf("Backup", "Settings")
 
 @Composable
 fun ScreenHeader(title: String, onBack: () -> Unit) {
@@ -173,8 +175,24 @@ fun AppShell(
     var route by remember { mutableStateOf<Route>(Route.Tabs) }
     BackHandler(enabled = route != Route.Tabs) { route = Route.Tabs }
 
+    val alertsToday = LocalDate.now()
+    val reminders = buildReminders(
+        today = alertsToday,
+        obligations = obligations,
+        recurringDues = dueItems(recurring, alertsToday),
+        inventory = inventory,
+        pledges = pledges,
+        loans = loans,
+        borrowers = borrowers,
+    )
+
     Scaffold(
         containerColor = PageBackground,
+        topBar = {
+            if (route == Route.Tabs) {
+                AlertsBar(count = reminders.size, onAlerts = { route = Route.Reminders })
+            }
+        },
         bottomBar = {
             if (route == Route.Tabs) {
                 NavigationBar(containerColor = Color.White) {
@@ -218,6 +236,7 @@ fun AppShell(
                         onRecurring = { route = Route.Recurring },
                         onBudgets = { route = Route.Budgets },
                         onObligations = { route = Route.Obligations },
+                        onReminders = { route = Route.Reminders },
                         onComing = { title, body -> route = Route.Coming(title, body) },
                     )
                 }
@@ -504,6 +523,10 @@ fun AppShell(
                         route = Route.Obligations
                     },
                 )
+                Route.Reminders -> ReminderScreen(
+                    reminders = reminders,
+                    onBack = { route = Route.Tabs },
+                )
                 is Route.Coming -> ComingScreen(
                     title = current.title,
                     body = current.body,
@@ -550,6 +573,7 @@ fun MoreScreen(
     onRecurring: () -> Unit,
     onBudgets: () -> Unit,
     onObligations: () -> Unit,
+    onReminders: () -> Unit,
     onComing: (String, String) -> Unit,
 ) {
     Column(
@@ -560,7 +584,7 @@ fun MoreScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("More", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-        LinkList(listOf("Assets" to onAssets, "Inventory and real estate" to onInventory, "Pledges" to onPledges, "Borrowers and loans" to onBorrowers, "Chit funds" to onChits, "PF (EPF, PPF, VPF)" to onPf, "Trading" to onTrading, "Business transfers" to onBusiness, "Recurring entries" to onRecurring, "Budgets" to onBudgets, "Obligations (due dates)" to onObligations))
+        LinkList(listOf("Assets" to onAssets, "Inventory and real estate" to onInventory, "Pledges" to onPledges, "Borrowers and loans" to onBorrowers, "Chit funds" to onChits, "PF (EPF, PPF, VPF)" to onPf, "Trading" to onTrading, "Business transfers" to onBusiness, "Recurring entries" to onRecurring, "Budgets" to onBudgets, "Obligations (due dates)" to onObligations, "Reminders" to onReminders))
         LinkList(
             COMING_MORE.map { title ->
                 title to { onComing(title, "This section is not in this build yet.") }
