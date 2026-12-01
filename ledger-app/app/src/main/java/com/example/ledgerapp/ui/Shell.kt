@@ -1,0 +1,207 @@
+package com.example.ledgerapp.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.ledgerapp.data.AccountWithBalance
+import com.example.ledgerapp.data.EntryRow
+import java.time.LocalDate
+
+sealed class Route {
+    data object Tabs : Route()
+    data class Breakdown(val kind: String) : Route()
+    data class CategoryEntries(val kind: String, val category: String) : Route()
+    data class Pick(val kind: String) : Route()
+    data class Form(val kind: String, val category: String) : Route()
+    data class Coming(val title: String, val body: String) : Route()
+}
+
+enum class AppTab(val label: String, val glyph: String) {
+    HOME("Home", "⌂"),
+    ACCOUNTS("Accounts", "▤"),
+    ADD("Add", "+"),
+    REPORTS("Reports", "≡"),
+    MORE("More", "⋯"),
+}
+
+val COMING_REPORTS = listOf("Net worth history", "Asset summary", "Yearly summary")
+val COMING_MORE = listOf("Recurring entries", "Reminders", "Backup", "Settings")
+
+@Composable
+fun ScreenHeader(title: String, onBack: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        TextButton(onClick = onBack) { Text("‹ Back", color = Teal) }
+        Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+fun AppShell(
+    accounts: List<AccountWithBalance>,
+    entries: List<EntryRow>,
+    period: PeriodState,
+    accountsContent: @Composable () -> Unit,
+    onSaveCategoryEntry: (
+        kind: String,
+        category: String,
+        accountId: String,
+        amountText: String,
+        date: LocalDate,
+        description: String,
+    ) -> Unit,
+) {
+    var tab by remember { mutableStateOf(AppTab.HOME) }
+    var route by remember { mutableStateOf<Route>(Route.Tabs) }
+    BackHandler(enabled = route != Route.Tabs) { route = Route.Tabs }
+
+    Scaffold(
+        containerColor = PageBackground,
+        bottomBar = {
+            if (route == Route.Tabs) {
+                NavigationBar(containerColor = Color.White) {
+                    AppTab.entries.forEach { item ->
+                        NavigationBarItem(
+                            selected = tab == item,
+                            onClick = { tab = item },
+                            icon = { Text(item.glyph) },
+                            label = { Text(item.label) },
+                        )
+                    }
+                }
+            }
+        },
+    ) { padding ->
+        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+            when (val current = route) {
+                Route.Tabs -> when (tab) {
+                    AppTab.HOME -> HomeContent(
+                        accounts = accounts,
+                        entries = entries,
+                        period = period,
+                        onOpenFlow = { kind -> route = Route.Breakdown(kind) },
+                    )
+                    AppTab.ACCOUNTS -> accountsContent()
+                    AppTab.ADD -> AddPickScreen(onPick = { kind -> route = Route.Pick(kind) })
+                    AppTab.REPORTS -> ReportsScreen(
+                        onBreakdown = { kind -> route = Route.Breakdown(kind) },
+                        onComing = { title, body -> route = Route.Coming(title, body) },
+                    )
+                    AppTab.MORE -> MoreScreen(
+                        onComing = { title, body -> route = Route.Coming(title, body) },
+                    )
+                }
+                is Route.Breakdown -> BreakdownScreen(
+                    kind = current.kind,
+                    entries = entries,
+                    period = period,
+                    onBack = { route = Route.Tabs },
+                    onCategory = { category -> route = Route.CategoryEntries(current.kind, category) },
+                )
+                is Route.CategoryEntries -> CategoryEntriesScreen(
+                    kind = current.kind,
+                    category = current.category,
+                    entries = entries,
+                    period = period,
+                    onBack = { route = Route.Breakdown(current.kind) },
+                )
+                is Route.Pick -> CategoryPickScreen(
+                    kind = current.kind,
+                    onPick = { category -> route = Route.Form(current.kind, category) },
+                    onBack = { route = Route.Tabs },
+                )
+                is Route.Form -> CategoryFormScreen(
+                    kind = current.kind,
+                    category = current.category,
+                    accounts = accounts,
+                    onBack = { route = Route.Pick(current.kind) },
+                    onSave = { accountId, amountText, date, description ->
+                        onSaveCategoryEntry(current.kind, current.category, accountId, amountText, date, description)
+                        tab = AppTab.HOME
+                        route = Route.Tabs
+                    },
+                )
+                is Route.Coming -> ComingScreen(
+                    title = current.title,
+                    body = current.body,
+                    onBack = { route = Route.Tabs },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun ReportsScreen(
+    onBreakdown: (String) -> Unit,
+    onComing: (String, String) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("Reports", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+        ActionTile("Money in breakdown", "Income by category and period") { onBreakdown("INCOME") }
+        ActionTile("Money out breakdown", "Spending by category and period") { onBreakdown("EXPENSE") }
+        LinkList(
+            COMING_REPORTS.map { title ->
+                title to { onComing(title, "This report is not in this build yet.") }
+            },
+        )
+    }
+}
+
+@Composable
+fun MoreScreen(onComing: (String, String) -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("More", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+        LinkList(
+            COMING_MORE.map { title ->
+                title to { onComing(title, "This section is not in this build yet.") }
+            },
+        )
+    }
+}
+
+@Composable
+fun ComingScreen(title: String, body: String, onBack: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        ScreenHeader(title, onBack)
+        AppCard { MutedText(body) }
+    }
+}

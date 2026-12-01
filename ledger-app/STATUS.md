@@ -35,3 +35,28 @@
 ## Next
 - Expand the encrypted Room schema and app screens to cover the remaining account-book features.
 - Pure calculations are complete for the spec. Remaining work is Android-only: Room, screens, reminders, reports, backup.
+
+## Prototype port (current state, not yet compiled)
+
+Written against the prototype in `prototype/index.html`. Not built or run yet: the
+agent sandbox cannot reach Google's Maven or Gradle hosts, so the first real build
+must be done with JDK 17 and Android SDK 35 (`./gradlew assembleDebug`).
+
+Ported:
+- Fingerprint / screen-lock unlock on every open (`MainActivity`, `ui/Lock.kt`).
+- Five-tab shell with Home, Accounts, Add, Reports, More (`ui/Shell.kt`).
+- Home: net worth, money-in and money-out tiles, period filter, rotating pie
+  with category names and an Unspent slice, recent entries (`ui/Home.kt`).
+- Money in / money out breakdown by category, then entries per category (`ui/Breakdown.kt`).
+- Add entry: category pick, then category-specific fields and notes (`ui/Add.kt`, `ui/Categories.kt`).
+
+Not ported yet (present in the prototype only):
+assets (per-type inputs, deductions, net totals), inventory and real estate,
+borrowers (archive, reopen, give again), pledges, chit funds, PF, trading,
+business valuation, recurring entries, budgets, obligations, reminders and alerts,
+backup, settings, custom category builder, dark theme.
+
+Deliberate choices to review (see DECISIONS.md):
+- If the phone has no fingerprint and no screen lock, the app opens without a prompt.
+- The Accounts screen's "view home" button is a no-op for now.
+- Amounts are summed in INR only; other currencies are stored but not totalled.

@@ -1,0 +1,117 @@
+package com.example.ledgerapp.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.ledgerapp.data.AccountWithBalance
+import com.example.ledgerapp.data.EntryRow
+import java.time.LocalDate
+
+private val UnspentColor = Color(0xFFE3E7EE)
+
+/** Rows whose date falls inside [range]. Dates are stored as ISO yyyy-MM-dd. */
+fun entriesInRange(entries: List<EntryRow>, range: DateRange): List<EntryRow> =
+    entries.filter { range.contains(LocalDate.parse(it.date)) }
+
+/** Expense categories as slices of income, plus the part of income left unspent. */
+fun buildPieSlices(rows: List<EntryRow>, income: Long, expense: Long): List<PieSlice> {
+    val byCategory = rows.filter { it.kind == "EXPENSE" }
+        .groupBy { categoryName(it.categoryRef.orEmpty(), it.kind) }
+        .map { (name, list) -> name to list.sumOf { it.amountMinor } }
+        .sortedByDescending { it.second }
+    val slices = byCategory
+        .mapIndexed { i, (name, value) -> PieSlice(name, value, SliceColors[i % SliceColors.size]) }
+        .toMutableList()
+    val unspent = income - expense
+    if (unspent > 0L) slices += PieSlice("Unspent", unspent, UnspentColor, unspent = true)
+    return slices
+}
+
+@Composable
+fun HomeContent(
+    accounts: List<AccountWithBalance>,
+    entries: List<EntryRow>,
+    period: PeriodState,
+    onOpenFlow: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val inPeriod = entriesInRange(entries, period.range())
+    val income = inPeriod.filter { it.kind == "INCOME" }.sumOf { it.amountMinor }
+    val expense = inPeriod.filter { it.kind == "EXPENSE" }.sumOf { it.amountMinor }
+    val netWorth = accounts.sumOf { it.balanceMinor }
+    val slices = buildPieSlices(inPeriod, income, expense)
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        AppCard {
+            MutedText("Net worth")
+            Text(
+                formatInr(netWorth),
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            MutedText("Sum of all account balances")
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            StatTile("Money in", income, IncomeGreen, Modifier.weight(1f)) { onOpenFlow("INCOME") }
+            StatTile("Money out", expense, ExpenseRed, Modifier.weight(1f)) { onOpenFlow("EXPENSE") }
+        }
+        PeriodBar(period)
+        AppCard {
+            Text("Where your income went", fontWeight = FontWeight.SemiBold)
+            MutedText("${period.label()} · slices are % of income")
+            Spacer(Modifier.height(8.dp))
+            RotatingPie(slices, base = income)
+            if (income <= 0L) MutedText("Add income in this period to see the split.")
+        }
+        AppCard {
+            Text("Recent entries", fontWeight = FontWeight.SemiBold)
+            if (inPeriod.isEmpty()) MutedText("No entries in this period.")
+            inPeriod.take(5).forEach { EntryLine(it) }
+        }
+    }
+}
+
+@Composable
+fun EntryLine(row: EntryRow) {
+    val isIncome = row.kind == "INCOME"
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                row.description.substringBefore(" · "),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            MutedText(row.date)
+        }
+        Text(
+            (if (isIncome) "+" else "-") + formatInr(row.amountMinor),
+            color = if (isIncome) IncomeGreen else ExpenseRed,
+        )
+    }
+}

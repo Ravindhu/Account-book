@@ -3,7 +3,6 @@ package com.example.ledgerapp
 import android.database.SQLException
 import android.os.Bundle
 import android.util.Log
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -74,16 +73,27 @@ import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import android.widget.Toast
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
+import androidx.compose.runtime.Composable
+import com.example.ledgerapp.data.EntryRow
+import com.example.ledgerapp.ui.AppShell
+import com.example.ledgerapp.ui.CATEGORY_REF_PREFIX
+import com.example.ledgerapp.ui.LedgerTheme
+import com.example.ledgerapp.ui.LockScreen
+import com.example.ledgerapp.ui.PeriodState
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     private val accounts = mutableStateListOf<AccountWithBalance>()
-    private val recentEntries = mutableStateListOf<RecentEntry>()
+    private val entries = mutableStateListOf<EntryRow>()
     private var isLoading by mutableStateOf(true)
-    private var monthlyCashFlow by mutableStateOf(MonthlyCashFlow(0, 0))
     private var storageError by mutableStateOf<String?>(null)
-    private var entryError by mutableStateOf<String?>(null)
-    private var isSavingEntry by mutableStateOf(false)
-    private var selectedScreen by mutableStateOf(AppScreen.HOME)
+    private var locked by mutableStateOf(true)
+    private var lockMessage by mutableStateOf("Unlock with your fingerprint or screen lock to continue.")
+    private val period = PeriodState()
     private lateinit var database: LedgerDatabase
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -96,20 +106,20 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            AccountBookScreen(
-                accounts = accounts,
-                isLoading = isLoading,
-                storageError = storageError,
-                selectedScreen = selectedScreen,
-                onSelectScreen = { selectedScreen = it },
-                onSaveAccount = ::saveAccount,
-                monthlyCashFlow = monthlyCashFlow,
-                recentEntries = recentEntries,
-                entryError = entryError,
-                isSavingEntry = isSavingEntry,
-                onSaveEntry = ::saveIncomeOrExpense,
-                onClearEntryMessage = { entryError = null },
-            )
+            LedgerTheme {
+                AccountBookScreen(
+                    accounts = accounts,
+                    entries = entries,
+                    isLoading = isLoading,
+                    storageError = storageError,
+                    locked = locked,
+                    lockMessage = lockMessage,
+                    period = period,
+                    onAuthenticate = ::requireUnlock,
+                    onSaveAccount = ::saveAccount,
+                    onSaveCategoryEntry = ::saveCategoryEntry,
+                )
+            }
         }
 
         if (storageError == null) {
@@ -117,6 +127,57 @@ class MainActivity : ComponentActivity() {
                 loadAccounts()
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (locked) requireUnlock()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // Lock again whenever the app leaves the screen.
+        locked = true
+    }
+
+    /** Asks for fingerprint or the phone's screen lock. Nothing is shown until this succeeds. */
+    private fun requireUnlock() {
+        val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
+            BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        when (BiometricManager.from(this).canAuthenticate(authenticators)) {
+            BiometricManager.BIOMETRIC_SUCCESS -> showUnlockPrompt(authenticators)
+            BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED -> {
+                // No fingerprint and no screen lock on this phone, so there is nothing to check.
+                // Deliberate tradeoff, recorded in docs/DECISIONS.md.
+                locked = false
+            }
+            else -> {
+                lockMessage = "Fingerprint unlock is not available on this phone. Set a screen lock in phone settings."
+                locked = true
+            }
+        }
+    }
+
+    private fun showUnlockPrompt(authenticators: Int) {
+        val prompt = BiometricPrompt(
+            this,
+            ContextCompat.getMainExecutor(this),
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    locked = false
+                    lockMessage = ""
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    lockMessage = errString.toString()
+                }
+            },
+        )
+        val info = BiometricPrompt.PromptInfo.Builder()
+            .setTitle("Unlock Account Book")
+            .setAllowedAuthenticators(authenticators)
+            .build()
+        prompt.authenticate(info)
     }
 
     private fun saveAccount(name: String, type: AccountType, openingBalance: Money) {
@@ -190,24 +251,18 @@ class MainActivity : ComponentActivity() {
 
     private suspend fun loadAccounts() {
         try {
-            val month = YearMonth.now()
-            val dashboardData = withContext(Dispatchers.IO) {
+            val (loadedAccounts, loadedEntries) = withContext(Dispatchers.IO) {
                 val dao = database.accountDao()
-                Triple(
-                    dao.getAccountsWithBalances(),
-                    dao.getMonthlyCashFlow(
-                        startDate = month.atDay(1).toString(),
-                        endDate = month.plusMonths(1).atDay(1).toString(),
-                        currency = "INR",
-                    ),
-                    dao.getRecentEntries(limit = 5),
+                dao.getAccountsWithBalances() to dao.getEntriesBetween(
+                    startDate = "0000-01-01",
+                    endDate = "9999-12-31",
+                    currency = "INR",
                 )
             }
             accounts.clear()
-            accounts.addAll(dashboardData.first)
-            monthlyCashFlow = dashboardData.second
-            recentEntries.clear()
-            recentEntries.addAll(dashboardData.third)
+            accounts.addAll(loadedAccounts)
+            entries.clear()
+            entries.addAll(loadedEntries)
             storageError = null
         } catch (error: SQLException) {
             Log.e(TAG, "Could not load accounts", error)
@@ -220,23 +275,25 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun saveIncomeOrExpense(
-        accountId: String,
+    /** Saves a money-in or money-out entry posted against a category (EXTERNAL:CATEGORY:<name>). */
+    private fun saveCategoryEntry(
         kind: String,
-        amount: Money,
+        category: String,
+        accountId: String,
+        amountText: String,
+        date: LocalDate,
         description: String,
     ) {
         lifecycleScope.launch {
-            entryError = null
-            isSavingEntry = true
             try {
+                val amount = Money.fromDecimal(BigDecimal(amountText), "INR")
                 withContext(Dispatchers.IO) {
                     val transactionId = UUID.randomUUID().toString()
                     val isIncome = kind == "INCOME"
                     database.accountDao().addIncomeOrExpense(
                         transaction = LedgerTransactionEntity(
                             id = transactionId,
-                            date = LocalDate.now().toString(),
+                            date = date.toString(),
                             description = description.trim(),
                             kind = kind,
                             createdAt = System.currentTimeMillis(),
@@ -253,7 +310,7 @@ class MainActivity : ComponentActivity() {
                             PostingEntity(
                                 id = UUID.randomUUID().toString(),
                                 transactionId = transactionId,
-                                accountRef = "EXTERNAL:$kind",
+                                accountRef = CATEGORY_REF_PREFIX + category,
                                 side = if (isIncome) "CREDIT" else "DEBIT",
                                 amountMinor = amount.minor,
                                 currency = amount.currency,
@@ -262,18 +319,16 @@ class MainActivity : ComponentActivity() {
                     )
                 }
                 loadAccounts()
-                entryError = "Entry saved."
+                Toast.makeText(this@MainActivity, "Entry saved.", Toast.LENGTH_SHORT).show()
             } catch (error: SQLException) {
-                Log.e(TAG, "Could not save income or expense", error)
-                entryError = "The entry could not be saved. Check device storage and try again."
+                Log.e(TAG, "Could not save entry", error)
+                Toast.makeText(this@MainActivity, "The entry could not be saved. Check device storage.", Toast.LENGTH_LONG).show()
             } catch (error: IllegalArgumentException) {
-                Log.e(TAG, "Income or expense entry was rejected", error)
-                entryError = error.message ?: "The entry is invalid. Check the details and try again."
+                Log.e(TAG, "Entry was rejected", error)
+                Toast.makeText(this@MainActivity, error.message ?: "The entry is invalid.", Toast.LENGTH_LONG).show()
             } catch (error: SecureStorageException) {
                 Log.e(TAG, "Secure database is unavailable", error)
-                entryError = error.message
-            } finally {
-                isSavingEntry = false
+                Toast.makeText(this@MainActivity, error.message ?: "Secure storage is unavailable.", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -283,81 +338,36 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@androidx.compose.runtime.Composable
+@Composable
 private fun AccountBookScreen(
     accounts: List<AccountWithBalance>,
+    entries: List<EntryRow>,
     isLoading: Boolean,
     storageError: String?,
-    selectedScreen: AppScreen,
-    onSelectScreen: (AppScreen) -> Unit,
+    locked: Boolean,
+    lockMessage: String,
+    period: PeriodState,
+    onAuthenticate: () -> Unit,
     onSaveAccount: (String, AccountType, Money) -> Unit,
-    monthlyCashFlow: MonthlyCashFlow,
-    recentEntries: List<RecentEntry>,
-    entryError: String?,
-    isSavingEntry: Boolean,
-    onSaveEntry: (String, String, Money, String) -> Unit,
-    onClearEntryMessage: () -> Unit,
+    onSaveCategoryEntry: (String, String, String, String, LocalDate, String) -> Unit,
 ) {
-    MaterialTheme {
-        Surface(
-            modifier = Modifier
-                .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing),
-        ) {
-            when {
-                isLoading -> LoadingScreen()
-                storageError != null -> StorageErrorScreen(storageError)
-                accounts.isEmpty() -> AccountSetupScreen(onSaveAccount)
-                else -> Scaffold(
-                    bottomBar = {
-                        NavigationBar {
-                            AppScreen.entries.forEach { screen ->
-                                NavigationBarItem(
-                                    selected = selectedScreen == screen,
-                                    onClick = { onSelectScreen(screen) },
-                                    icon = {
-                                        Icon(
-                                            imageVector = when (screen) {
-                                                AppScreen.HOME -> Icons.Filled.Home
-                                                AppScreen.ACCOUNTS -> Icons.AutoMirrored.Filled.List
-                                            },
-                                            contentDescription = screen.label,
-                                        )
-                                    },
-                                    label = { Text(screen.label) },
-                                )
-                            }
-                        }
-                    },
-                ) { contentPadding ->
-                    when (selectedScreen) {
-                        AppScreen.HOME -> HomeScreen(
-                            accounts = accounts,
-                            monthlyCashFlow = monthlyCashFlow,
-                            recentEntries = recentEntries,
-                            entryError = entryError,
-                            isSavingEntry = isSavingEntry,
-                            onSaveEntry = onSaveEntry,
-                            onClearEntryMessage = onClearEntryMessage,
-                            modifier = Modifier.padding(contentPadding),
-                        )
-                        AppScreen.ACCOUNTS -> AccountsScreen(
-                            accounts = accounts,
-                            onSaveAccount = onSaveAccount,
-                            onViewHome = { onSelectScreen(AppScreen.HOME) },
-                            modifier = Modifier.padding(contentPadding),
-                        )
-                    }
-                }
-            }
-        }
+    when {
+        locked -> LockScreen(message = lockMessage, onAuthenticate = onAuthenticate)
+        isLoading -> LoadingScreen()
+        storageError != null -> StorageErrorScreen(storageError)
+        accounts.isEmpty() -> AccountSetupScreen(onSaveAccount)
+        else -> AppShell(
+            accounts = accounts,
+            entries = entries,
+            period = period,
+            accountsContent = {
+                AccountsScreen(accounts = accounts, onSaveAccount = onSaveAccount, onViewHome = {})
+            },
+            onSaveCategoryEntry = onSaveCategoryEntry,
+        )
     }
 }
 
-private enum class AppScreen(val label: String) {
-    HOME("Home"),
-    ACCOUNTS("Accounts"),
-}
 
 @androidx.compose.runtime.Composable
 private fun LoadingScreen() {
@@ -576,306 +586,6 @@ private fun AccountsScreen(
     }
 }
 
-@androidx.compose.runtime.Composable
-private fun HomeScreen(
-    accounts: List<AccountWithBalance>,
-    monthlyCashFlow: MonthlyCashFlow,
-    recentEntries: List<RecentEntry>,
-    entryError: String?,
-    isSavingEntry: Boolean,
-    onSaveEntry: (String, String, Money, String) -> Unit,
-    onClearEntryMessage: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    var selectedType by rememberSaveable { mutableStateOf("EXPENSE") }
-    var selectedAccountId by rememberSaveable { mutableStateOf(accounts.first().account.id) }
-    var accountMenuExpanded by remember { mutableStateOf(false) }
-    var amountText by rememberSaveable { mutableStateOf("") }
-    var description by rememberSaveable { mutableStateOf("") }
-    var validationMessage by remember { mutableStateOf<String?>(null) }
-    val selectedAccount = accounts.firstOrNull { it.account.id == selectedAccountId } ?: accounts.first()
-    val inrAccounts = accounts.filter { it.account.currency == "INR" }
-    val netWorthMinor = inrAccounts.sumOf { it.balanceMinor }
-    val pieSegments = inrAccounts
-        .filter { it.balanceMinor > 0L }
-        .map { it.account.name to it.balanceMinor }
-
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 24.dp, vertical = 32.dp)
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text("Home", style = MaterialTheme.typography.headlineMedium)
-        Text("Net worth (accounts only)", style = MaterialTheme.typography.titleMedium)
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-        ) {
-            Column(modifier = Modifier.padding(18.dp)) {
-                Text(
-                    "INR ${formatMinorUnits(netWorthMinor)}",
-                    style = MaterialTheme.typography.headlineMedium,
-                )
-                Text(
-                    "Based on account balances; assets, investments, and loans are not included yet.",
-                    modifier = Modifier.padding(top = 6.dp),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-        }
-
-        Text(
-            "${YearMonth.now().month.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.ENGLISH)} income and expenses",
-            style = MaterialTheme.typography.titleMedium,
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            CashFlowCard(
-                title = "Income",
-                amountMinor = monthlyCashFlow.incomeMinor,
-                modifier = Modifier.weight(1f),
-            )
-            CashFlowCard(
-                title = "Expenses",
-                amountMinor = monthlyCashFlow.expenseMinor,
-                modifier = Modifier.weight(1f),
-            )
-        }
-
-        Text("Account balance breakdown", style = MaterialTheme.typography.titleMedium)
-        if (pieSegments.isEmpty()) {
-            Text("No positive INR balances to chart yet.")
-        } else {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                AccountPieChart(pieSegments, Modifier.size(148.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val chartTotal = pieSegments.sumOf { it.second }.toDouble()
-                    pieSegments.forEachIndexed { index, (name, amount) ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(10.dp)
-                                    .background(pieChartColors[index % pieChartColors.size], CircleShape),
-                            )
-                            Text(
-                                "$name · ${"%.0f".format(amount / chartTotal * 100)}%",
-                                modifier = Modifier.padding(start = 6.dp),
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        Text("Recent activity", style = MaterialTheme.typography.titleMedium)
-        if (recentEntries.isEmpty()) {
-            Text("No income or expenses recorded yet.")
-        } else {
-            recentEntries.forEach { entry ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(entry.description, style = MaterialTheme.typography.bodyMedium)
-                        Text(
-                            "${entry.date} · ${entry.kind.lowercase().replaceFirstChar(Char::uppercase)}",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                    val sign = if (entry.kind == "INCOME") "+" else "-"
-                    Text("$sign${entry.currency} ${formatMinorUnits(entry.amountMinor)}")
-                }
-            }
-        }
-
-        Text(
-            "Add income or expense",
-            style = MaterialTheme.typography.headlineSmall,
-        )
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            listOf("EXPENSE" to "Expense", "INCOME" to "Income").forEach { (kind, label) ->
-                if (selectedType == kind) {
-                    Button(
-                        onClick = {
-                            selectedType = kind
-                            validationMessage = null
-                            onClearEntryMessage()
-                        },
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text(label)
-                    }
-                } else {
-                    OutlinedButton(
-                        onClick = {
-                            selectedType = kind
-                            validationMessage = null
-                            onClearEntryMessage()
-                        },
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text(label)
-                    }
-                }
-            }
-        }
-
-        OutlinedButton(
-            onClick = { accountMenuExpanded = true },
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text("Account: ${selectedAccount.account.name} (${selectedAccount.account.currency})")
-        }
-        DropdownMenu(
-            expanded = accountMenuExpanded,
-            onDismissRequest = { accountMenuExpanded = false },
-        ) {
-            accounts.forEach { row ->
-                DropdownMenuItem(
-                    text = { Text("${row.account.name} (${row.account.currency})") },
-                    onClick = {
-                        selectedAccountId = row.account.id
-                        accountMenuExpanded = false
-                        onClearEntryMessage()
-                    },
-                )
-            }
-        }
-        OutlinedTextField(
-            value = amountText,
-            onValueChange = {
-                amountText = it
-                validationMessage = null
-                onClearEntryMessage()
-            },
-            label = { Text("Amount (${selectedAccount.account.currency})") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-            value = description,
-            onValueChange = {
-                description = it
-                validationMessage = null
-                onClearEntryMessage()
-            },
-            label = { Text("Description") },
-            placeholder = { Text(if (selectedType == "INCOME") "e.g. Salary" else "e.g. Groceries") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        validationMessage?.let { message ->
-            Text(message, color = MaterialTheme.colorScheme.error)
-        }
-        entryError?.let { message ->
-            Text(
-                message,
-                color = if (message == "Entry saved.") {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.error
-                },
-            )
-        }
-        Button(
-            enabled = !isSavingEntry,
-            onClick = {
-                val parsedAmount = try {
-                    Money.fromDecimal(BigDecimal(amountText.trim()), selectedAccount.account.currency)
-                } catch (_: NumberFormatException) {
-                    validationMessage = "Enter a valid amount."
-                    return@Button
-                } catch (_: IllegalArgumentException) {
-                    validationMessage = "Enter a supported account currency and valid amount."
-                    return@Button
-                } catch (_: ArithmeticException) {
-                    validationMessage = "That amount is too large."
-                    return@Button
-                }
-                if (parsedAmount.minor <= 0L) {
-                    validationMessage = "Amount must be greater than zero."
-                } else if (description.isBlank()) {
-                    validationMessage = "Enter a description."
-                } else {
-                    validationMessage = null
-                    onSaveEntry(selectedAccount.account.id, selectedType, parsedAmount, description.trim())
-                    amountText = ""
-                    description = ""
-                }
-            },
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(if (isSavingEntry) "Saving..." else "Save entry")
-        }
-
-        Text(
-            "${accounts.size} accounts available",
-            style = MaterialTheme.typography.bodyLarge,
-        )
-    }
-}
-
-@androidx.compose.runtime.Composable
-private fun CashFlowCard(title: String, amountMinor: Long, modifier: Modifier = Modifier) {
-    Card(modifier = modifier) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Text(title, style = MaterialTheme.typography.labelLarge)
-            Text(
-                "INR ${formatMinorUnits(amountMinor)}",
-                modifier = Modifier.padding(top = 4.dp),
-                style = MaterialTheme.typography.titleMedium,
-            )
-        }
-    }
-}
-
-@androidx.compose.runtime.Composable
-private fun AccountPieChart(segments: List<Pair<String, Long>>, modifier: Modifier = Modifier) {
-    val total = segments.sumOf { it.second }.toDouble()
-    Canvas(modifier = modifier) {
-        var startAngle = -90f
-        val diameter = minOf(size.width, size.height)
-        val topLeft = Offset((size.width - diameter) / 2f, (size.height - diameter) / 2f)
-        val chartSize = Size(diameter, diameter)
-        segments.forEachIndexed { index, (_, amount) ->
-            val sweepAngle = (amount.toDouble() / total * 360.0).toFloat()
-            drawArc(
-                color = pieChartColors[index % pieChartColors.size],
-                startAngle = startAngle,
-                sweepAngle = sweepAngle,
-                useCenter = true,
-                topLeft = topLeft,
-                size = chartSize,
-            )
-            startAngle += sweepAngle
-        }
-    }
-}
-
-private val pieChartColors = listOf(
-    Color(0xFF315C72),
-    Color(0xFFD17A43),
-    Color(0xFF5C8D68),
-    Color(0xFF9873A6),
-    Color(0xFFC5A54A),
-    Color(0xFF507CA8),
-)
 
 private fun formatMinorUnits(minor: Long): String {
     val value = BigDecimal.valueOf(minor, 2).setScale(2)

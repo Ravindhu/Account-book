@@ -77,6 +77,16 @@ data class RecentEntry(
     val currency: String,
 )
 
+data class EntryRow(
+    val id: String,
+    val description: String,
+    val date: String,
+    val kind: String,
+    val amountMinor: Long,
+    val currency: String,
+    val categoryRef: String?,
+)
+
 @Dao
 abstract class AccountDao {
     @Insert
@@ -206,6 +216,24 @@ abstract class AccountDao {
         """,
     )
     abstract suspend fun getRecentEntries(limit: Int): List<RecentEntry>
+
+    @Query(
+        """
+        SELECT ledger_transactions.id AS id, ledger_transactions.description AS description,
+            ledger_transactions.date AS date, ledger_transactions.kind AS kind,
+            MAX(postings.amountMinor) AS amountMinor, MAX(postings.currency) AS currency,
+            MAX(CASE WHEN postings.accountRef LIKE 'EXTERNAL:%' THEN postings.accountRef END) AS categoryRef
+        FROM ledger_transactions
+        INNER JOIN postings ON postings.transactionId = ledger_transactions.id
+        WHERE ledger_transactions.kind IN ('INCOME', 'EXPENSE')
+            AND ledger_transactions.date >= :startDate
+            AND ledger_transactions.date <= :endDate
+            AND postings.currency = :currency
+        GROUP BY ledger_transactions.id
+        ORDER BY ledger_transactions.date DESC, ledger_transactions.createdAt DESC
+        """,
+    )
+    abstract suspend fun getEntriesBetween(startDate: String, endDate: String, currency: String): List<EntryRow>
 }
 
 @Database(
