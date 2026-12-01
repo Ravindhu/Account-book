@@ -96,6 +96,12 @@ import com.example.ledgerapp.business.summarizeBusiness
 import com.example.ledgerapp.data.RecurringEntity
 import com.example.ledgerapp.recurring.DueItem
 import com.example.ledgerapp.recurring.RecurringDraft
+import com.example.ledgerapp.data.BudgetEntity
+import com.example.ledgerapp.data.ObligationEntity
+import com.example.ledgerapp.data.ObligationEventEntity
+import com.example.ledgerapp.obligations.Cadence
+import com.example.ledgerapp.obligations.ObligationDraft
+import com.example.ledgerapp.obligations.nextDueAfter
 
 import com.example.ledgerapp.borrowers.repaymentOutstanding
 import com.example.ledgerapp.assets.parseRupees
@@ -128,6 +134,8 @@ class MainActivity : FragmentActivity() {
     private val bizTransfers = mutableStateListOf<BusinessTransferEntity>()
     private val bizValuations = mutableStateListOf<BusinessValuationEntity>()
     private val recurring = mutableStateListOf<RecurringEntity>()
+    private val budgets = mutableStateListOf<BudgetEntity>()
+    private val obligations = mutableStateListOf<ObligationEntity>()
     private var netWorth by mutableStateOf(0L)
     private var isLoading by mutableStateOf(true)
     private var storageError by mutableStateOf<String?>(null)
@@ -186,6 +194,12 @@ class MainActivity : FragmentActivity() {
                     recurring = recurring,
                     onSaveRecurring = ::saveRecurring,
                     onConfirmRecurring = ::confirmRecurring,
+                    budgets = budgets,
+                    onSaveBudget = ::saveBudget,
+                    obligations = obligations,
+                    onSaveObligation = ::saveObligation,
+                    onPayObligation = ::payObligation,
+                    onSkipObligation = ::skipObligation,
                     onSaveInventory = ::saveInventory,
                     onSavePledge = ::savePledge,
                     onAuthenticate = ::requireUnlock,
@@ -776,6 +790,145 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    private fun saveBudget(category: String, amountText: String) {
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    database.budgetDao().upsert(
+                        BudgetEntity(
+                            category = category,
+                            limitMinor = parseRupees(amountText),
+                            createdAt = System.currentTimeMillis(),
+                        ),
+                    )
+                }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not save budget", error)
+                Toast.makeText(this@MainActivity, "The budget could not be saved.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun saveObligation(draft: ObligationDraft) {
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    database.obligationDao().insert(
+                        ObligationEntity(
+                            id = UUID.randomUUID().toString(),
+                            title = draft.title.trim(),
+                            category = draft.category,
+                            amountMinor = parseRupees(draft.amountText),
+                            cadence = draft.cadence.name,
+                            dueDate = draft.dueDate.toString(),
+                            accountId = draft.accountId,
+                            createdAt = System.currentTimeMillis(),
+                        ),
+                    )
+                }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not save obligation", error)
+                Toast.makeText(this@MainActivity, "The obligation could not be saved.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** Records the payment as an expense from the obligation's account, then moves the due date on. */
+    private fun payObligation(obligation: ObligationEntity) {
+        val dueText = obligation.dueDate ?: return
+        lifecycleScope.launch {
+            try {
+                val due = LocalDate.parse(dueText)
+                val today = LocalDate.now()
+                withContext(Dispatchers.IO) {
+                    val transactionId = UUID.randomUUID().toString()
+                    database.accountDao().addIncomeOrExpense(
+                        transaction = LedgerTransactionEntity(
+                            id = transactionId,
+                            date = today.toString(),
+                            description = obligation.title,
+                            kind = "EXPENSE",
+                            createdAt = System.currentTimeMillis(),
+                            fxRate = null,
+                        ),
+                        postings = listOf(
+                            PostingEntity(
+                                id = UUID.randomUUID().toString(),
+                                transactionId = transactionId,
+                                accountRef = "ACCOUNT:${obligation.accountId}",
+                                side = "CREDIT",
+                                amountMinor = obligation.amountMinor,
+                                currency = "INR",
+                            ),
+                            PostingEntity(
+                                id = UUID.randomUUID().toString(),
+                                transactionId = transactionId,
+                                accountRef = CATEGORY_REF_PREFIX + obligation.category,
+                                side = "DEBIT",
+                                amountMinor = obligation.amountMinor,
+                                currency = "INR",
+                            ),
+                        ),
+                    )
+                    database.obligationDao().insertEvent(
+                        ObligationEventEntity(
+                            id = UUID.randomUUID().toString(),
+                            obligationId = obligation.id,
+                            kind = "PAID",
+                            eventDate = due.toString(),
+                            reason = null,
+                            createdAt = System.currentTimeMillis(),
+                        ),
+                    )
+                    database.obligationDao().setDue(
+                        obligation.id,
+                        nextDueAfter(due, Cadence.valueOf(obligation.cadence))?.toString(),
+                    )
+                }
+                loadAccounts()
+                Toast.makeText(this@MainActivity, "Payment recorded.", Toast.LENGTH_SHORT).show()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not record payment", error)
+                Toast.makeText(this@MainActivity, "The payment could not be recorded.", Toast.LENGTH_LONG).show()
+            } catch (error: IllegalArgumentException) {
+                Log.e(TAG, "Payment was rejected", error)
+                Toast.makeText(this@MainActivity, error.message ?: "The payment is invalid.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** Skips one due date with a reason. Nothing is posted; the due date moves on. */
+    private fun skipObligation(obligation: ObligationEntity, reason: String) {
+        val dueText = obligation.dueDate ?: return
+        lifecycleScope.launch {
+            try {
+                val due = LocalDate.parse(dueText)
+                withContext(Dispatchers.IO) {
+                    database.obligationDao().insertEvent(
+                        ObligationEventEntity(
+                            id = UUID.randomUUID().toString(),
+                            obligationId = obligation.id,
+                            kind = "SKIPPED",
+                            eventDate = due.toString(),
+                            reason = reason,
+                            createdAt = System.currentTimeMillis(),
+                        ),
+                    )
+                    database.obligationDao().setDue(
+                        obligation.id,
+                        nextDueAfter(due, Cadence.valueOf(obligation.cadence))?.toString(),
+                    )
+                }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not record skip", error)
+                Toast.makeText(this@MainActivity, "The skip could not be recorded.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     private suspend fun loadAccounts() {
         try {
             val (loadedAccounts, loadedEntries, foreign) = withContext(Dispatchers.IO) {
@@ -826,6 +979,12 @@ class MainActivity : FragmentActivity() {
             val loadedRecurring = withContext(Dispatchers.IO) { database.recurringDao().getAll() }
             recurring.clear()
             recurring.addAll(loadedRecurring)
+            val loadedBudgets = withContext(Dispatchers.IO) { database.budgetDao().getAll() }
+            budgets.clear()
+            budgets.addAll(loadedBudgets)
+            val loadedObligations = withContext(Dispatchers.IO) { database.obligationDao().getAll() }
+            obligations.clear()
+            obligations.addAll(loadedObligations)
             netWorth = netWorthMinor(loadedAccounts, foreign) +
                 summarizeBusiness(loadedBizTransfers, loadedBizValuations).valueMinor
             storageError = null
@@ -971,6 +1130,12 @@ private fun AccountBookScreen(
     recurring: List<RecurringEntity>,
     onSaveRecurring: (RecurringDraft) -> Unit,
     onConfirmRecurring: (DueItem) -> Unit,
+    budgets: List<BudgetEntity>,
+    onSaveBudget: (String, String) -> Unit,
+    obligations: List<ObligationEntity>,
+    onSaveObligation: (ObligationDraft) -> Unit,
+    onPayObligation: (ObligationEntity) -> Unit,
+    onSkipObligation: (ObligationEntity, String) -> Unit,
 ) {
     when {
         locked -> LockScreen(message = lockMessage, onAuthenticate = onAuthenticate)
@@ -1017,6 +1182,12 @@ private fun AccountBookScreen(
             recurring = recurring,
             onSaveRecurring = onSaveRecurring,
             onConfirmRecurring = onConfirmRecurring,
+            budgets = budgets,
+            onSaveBudget = onSaveBudget,
+            obligations = obligations,
+            onSaveObligation = onSaveObligation,
+            onPayObligation = onPayObligation,
+            onSkipObligation = onSkipObligation,
             accountsContent = {
                 AccountsScreen(accounts = accounts, onSaveAccount = onSaveAccount)
             },

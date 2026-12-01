@@ -37,6 +37,11 @@ import com.example.ledgerapp.recurring.DueItem
 import com.example.ledgerapp.recurring.RecurringDraft
 import com.example.ledgerapp.recurring.dueItems
 import com.example.ledgerapp.recurring.netPerMonthMinor
+import com.example.ledgerapp.data.BudgetEntity
+import com.example.ledgerapp.data.ObligationEntity
+import com.example.ledgerapp.budgets.budgetRows
+import com.example.ledgerapp.obligations.ObligationDraft
+import java.time.YearMonth
 import com.example.ledgerapp.data.PfEntity
 import com.example.ledgerapp.data.SymbolPriceEntity
 import com.example.ledgerapp.data.TradeEntity
@@ -85,6 +90,10 @@ sealed class Route {
     data object BusinessValuationNew : Route()
     data object Recurring : Route()
     data object RecurringNew : Route()
+    data object Budgets : Route()
+    data object BudgetNew : Route()
+    data object Obligations : Route()
+    data object ObligationNew : Route()
 }
 
 enum class AppTab(val label: String, val glyph: String) {
@@ -140,6 +149,12 @@ fun AppShell(
     recurring: List<RecurringEntity>,
     onSaveRecurring: (RecurringDraft) -> Unit,
     onConfirmRecurring: (DueItem) -> Unit,
+    budgets: List<BudgetEntity>,
+    onSaveBudget: (String, String) -> Unit,
+    obligations: List<ObligationEntity>,
+    onSaveObligation: (ObligationDraft) -> Unit,
+    onPayObligation: (ObligationEntity) -> Unit,
+    onSkipObligation: (ObligationEntity, String) -> Unit,
     onMarkChitPaid: (String) -> Unit,
     onRecordPrize: (String, Map<String, String>) -> Unit,
     onSaveInventory: (InventoryKind, String, Map<String, String>) -> Unit,
@@ -201,6 +216,8 @@ fun AppShell(
                         onTrading = { route = Route.Trading },
                         onBusiness = { route = Route.Business },
                         onRecurring = { route = Route.Recurring },
+                        onBudgets = { route = Route.Budgets },
+                        onObligations = { route = Route.Obligations },
                         onComing = { title, body -> route = Route.Coming(title, body) },
                     )
                 }
@@ -457,6 +474,36 @@ fun AppShell(
                         route = Route.Recurring
                     },
                 )
+                Route.Budgets -> BudgetScreen(
+                    rows = budgetRows(budgets, entries, YearMonth.now()),
+                    onAdd = { route = Route.BudgetNew },
+                    onBack = { route = Route.Tabs },
+                )
+                Route.BudgetNew -> BudgetFormScreen(
+                    categories = categoriesFor("EXPENSE"),
+                    onBack = { route = Route.Budgets },
+                    onSave = { category, amountText ->
+                        onSaveBudget(category, amountText)
+                        route = Route.Budgets
+                    },
+                )
+                Route.Obligations -> ObligationsScreen(
+                    obligations = obligations,
+                    accounts = accounts,
+                    today = LocalDate.now(),
+                    onPay = onPayObligation,
+                    onSkip = onSkipObligation,
+                    onAdd = { route = Route.ObligationNew },
+                    onBack = { route = Route.Tabs },
+                )
+                Route.ObligationNew -> ObligationFormScreen(
+                    accounts = accounts,
+                    onBack = { route = Route.Obligations },
+                    onSave = { draft ->
+                        onSaveObligation(draft)
+                        route = Route.Obligations
+                    },
+                )
                 is Route.Coming -> ComingScreen(
                     title = current.title,
                     body = current.body,
@@ -501,6 +548,8 @@ fun MoreScreen(
     onTrading: () -> Unit,
     onBusiness: () -> Unit,
     onRecurring: () -> Unit,
+    onBudgets: () -> Unit,
+    onObligations: () -> Unit,
     onComing: (String, String) -> Unit,
 ) {
     Column(
@@ -511,7 +560,7 @@ fun MoreScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("More", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-        LinkList(listOf("Assets" to onAssets, "Inventory and real estate" to onInventory, "Pledges" to onPledges, "Borrowers and loans" to onBorrowers, "Chit funds" to onChits, "PF (EPF, PPF, VPF)" to onPf, "Trading" to onTrading, "Business transfers" to onBusiness, "Recurring entries" to onRecurring))
+        LinkList(listOf("Assets" to onAssets, "Inventory and real estate" to onInventory, "Pledges" to onPledges, "Borrowers and loans" to onBorrowers, "Chit funds" to onChits, "PF (EPF, PPF, VPF)" to onPf, "Trading" to onTrading, "Business transfers" to onBusiness, "Recurring entries" to onRecurring, "Budgets" to onBudgets, "Obligations (due dates)" to onObligations))
         LinkList(
             COMING_MORE.map { title ->
                 title to { onComing(title, "This section is not in this build yet.") }

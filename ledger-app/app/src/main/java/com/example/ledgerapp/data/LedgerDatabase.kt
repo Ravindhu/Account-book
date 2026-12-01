@@ -191,6 +191,35 @@ data class RecurringEntity(
     val createdAt: Long,
 )
 
+@Entity(tableName = "budgets")
+data class BudgetEntity(
+    @PrimaryKey val category: String,
+    val limitMinor: Long,
+    val createdAt: Long,
+)
+
+@Entity(tableName = "obligations")
+data class ObligationEntity(
+    @PrimaryKey val id: String,
+    val title: String,
+    val category: String,
+    val amountMinor: Long,
+    val cadence: String,
+    val dueDate: String?,
+    val accountId: String,
+    val createdAt: Long,
+)
+
+@Entity(tableName = "obligation_events")
+data class ObligationEventEntity(
+    @PrimaryKey val id: String,
+    val obligationId: String,
+    val kind: String,
+    val eventDate: String,
+    val reason: String?,
+    val createdAt: Long,
+)
+
 data class AccountWithBalance(
     @Embedded val account: AccountEntity,
     val balanceMinor: Long,
@@ -617,6 +646,49 @@ abstract class RecurringDao {
     abstract suspend fun setLastPosted(id: String, date: String)
 }
 
+val MIGRATION_9_10 = object : Migration(9, 10) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `budgets` (`category` TEXT NOT NULL, `limitMinor` INTEGER NOT NULL, " +
+                "`createdAt` INTEGER NOT NULL, PRIMARY KEY(`category`))",
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `obligations` (`id` TEXT NOT NULL, `title` TEXT NOT NULL, " +
+                "`category` TEXT NOT NULL, `amountMinor` INTEGER NOT NULL, `cadence` TEXT NOT NULL, " +
+                "`dueDate` TEXT, `accountId` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `obligation_events` (`id` TEXT NOT NULL, `obligationId` TEXT NOT NULL, " +
+                "`kind` TEXT NOT NULL, `eventDate` TEXT NOT NULL, `reason` TEXT, `createdAt` INTEGER NOT NULL, " +
+                "PRIMARY KEY(`id`))",
+        )
+    }
+}
+
+@Dao
+abstract class BudgetDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract suspend fun upsert(budget: BudgetEntity)
+
+    @Query("SELECT * FROM budgets")
+    abstract suspend fun getAll(): List<BudgetEntity>
+}
+
+@Dao
+abstract class ObligationDao {
+    @Insert
+    abstract suspend fun insert(obligation: ObligationEntity)
+
+    @Query("SELECT * FROM obligations ORDER BY createdAt DESC")
+    abstract suspend fun getAll(): List<ObligationEntity>
+
+    @Query("UPDATE obligations SET dueDate = :dueDate WHERE id = :id")
+    abstract suspend fun setDue(id: String, dueDate: String?)
+
+    @Insert
+    abstract suspend fun insertEvent(event: ObligationEventEntity)
+}
+
 @Database(
     entities = [
         AccountEntity::class,
@@ -634,8 +706,11 @@ abstract class RecurringDao {
         BusinessTransferEntity::class,
         BusinessValuationEntity::class,
         RecurringEntity::class,
+        BudgetEntity::class,
+        ObligationEntity::class,
+        ObligationEventEntity::class,
     ],
-    version = 9,
+    version = 10,
     exportSchema = false,
 )
 abstract class LedgerDatabase : RoomDatabase() {
@@ -663,6 +738,10 @@ abstract class LedgerDatabase : RoomDatabase() {
 
     abstract fun recurringDao(): RecurringDao
 
+    abstract fun budgetDao(): BudgetDao
+
+    abstract fun obligationDao(): ObligationDao
+
     companion object {
         fun open(context: Context, passphrase: ByteArray): LedgerDatabase {
             System.loadLibrary("sqlcipher")
@@ -672,7 +751,7 @@ abstract class LedgerDatabase : RoomDatabase() {
                 "account-book.db",
             )
                 .openHelperFactory(SupportOpenHelperFactory(passphrase))
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
                 .build()
         }
     }
