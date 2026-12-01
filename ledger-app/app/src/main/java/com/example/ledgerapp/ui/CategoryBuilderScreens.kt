@@ -1,5 +1,7 @@
 package com.example.ledgerapp.ui
 
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -63,6 +65,7 @@ private fun choicesOf(text: String): List<String> =
 @Composable
 fun CategoriesScreen(
     onNew: () -> Unit,
+    onOpen: (kind: String, category: String) -> Unit,
     onBack: () -> Unit,
 ) {
     Column(
@@ -76,24 +79,30 @@ fun CategoriesScreen(
         listOf("EXPENSE" to "Expense", "INCOME" to "Income").forEach { (kind, label) ->
             Text(label, fontWeight = FontWeight.SemiBold)
             AppCard {
-                val builtIn = if (kind == "INCOME") INCOME_CATEGORIES.keys else EXPENSE_CATEGORIES.keys
-                builtIn.forEach { name ->
-                    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                        Text(name)
-                        MutedText("built in")
-                    }
-                }
-                CustomCategories.items.filter { it.kind == kind }.forEach { category ->
-                    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                        Text(category.name)
-                        MutedText("custom, ${category.fields.size} fields")
+                val builtIn = if (kind == "INCOME") INCOME_CATEGORIES.keys.toList() else EXPENSE_CATEGORIES.keys.toList()
+                val custom = CustomCategories.items.filter { it.kind == kind }.map { it.name }
+                (builtIn + custom).forEach { name ->
+                    val archived = AppSettings.archivedCategories.contains(name)
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.weight(1f).clickable { onOpen(kind, name) }) {
+                            Text(name, fontWeight = FontWeight.SemiBold)
+                            MutedText(
+                                listOfNotNull(
+                                    if (name in custom) "custom" else "built in",
+                                    if (archived) "archived" else null,
+                                ).joinToString(" · "),
+                            )
+                        }
+                        TextButton(onClick = { AppSettings.setCategoryArchived(name, !archived) }) {
+                            Text(if (archived) "Restore" else "Archive")
+                        }
                     }
                 }
             }
         }
         OutlinedButton(onClick = onNew, modifier = Modifier.fillMaxWidth()) { Text("+ Custom category") }
         MutedText(
-            "A custom category has its own entry form. Built-in categories cannot be renamed or removed in this build.",
+            "An archived category leaves the entry pickers. Tap it to see its old entries.",
         )
     }
 }
@@ -206,7 +215,7 @@ fun NewCategoryScreen(
         Button(
             onClick = {
                 val trimmed = name.trim()
-                val existing = categoriesFor("EXPENSE") + categoriesFor("INCOME")
+                val existing = allCategoryNames()
                 val formFields = fields.map { toFormField(it) }
                 error = when {
                     trimmed.isEmpty() -> "Give the category a name."

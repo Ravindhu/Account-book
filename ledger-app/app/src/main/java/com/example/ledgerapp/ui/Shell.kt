@@ -572,6 +572,7 @@ fun AppShell(
                 )
                 Route.Categories -> CategoriesScreen(
                     onNew = { route = Route.NewCategory },
+                    onOpen = { kind, category -> route = Route.CategoryEntries(kind, category) },
                     onBack = { route = Route.Tabs },
                 )
                 Route.NewCategory -> NewCategoryScreen(

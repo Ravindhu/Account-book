@@ -108,8 +108,13 @@ val INCOME_CATEGORIES: Map<String, List<FormField>> = linkedMapOf(
 )
 
 fun categoriesFor(kind: String): List<String> =
-    (if (kind == "INCOME") INCOME_CATEGORIES.keys.toList() else EXPENSE_CATEGORIES.keys.toList()) +
-        CustomCategories.items.filter { it.kind == kind }.map { it.name }
+    ((if (kind == "INCOME") INCOME_CATEGORIES.keys.toList() else EXPENSE_CATEGORIES.keys.toList()) +
+        CustomCategories.items.filter { it.kind == kind }.map { it.name })
+        .filterNot { AppSettings.archivedCategories.contains(it) }
+
+/** Every category name, archived ones included, so a new name cannot repeat an old one. */
+fun allCategoryNames(): List<String> =
+    (EXPENSE_CATEGORIES.keys + INCOME_CATEGORIES.keys + CustomCategories.items.map { it.name }).distinct()
 
 fun fieldsFor(kind: String, category: String): List<FormField> =
     (if (kind == "INCOME") INCOME_CATEGORIES[category] else EXPENSE_CATEGORIES[category])
