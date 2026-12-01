@@ -108,10 +108,13 @@ val INCOME_CATEGORIES: Map<String, List<FormField>> = linkedMapOf(
 )
 
 fun categoriesFor(kind: String): List<String> =
-    if (kind == "INCOME") INCOME_CATEGORIES.keys.toList() else EXPENSE_CATEGORIES.keys.toList()
+    (if (kind == "INCOME") INCOME_CATEGORIES.keys.toList() else EXPENSE_CATEGORIES.keys.toList()) +
+        CustomCategories.items.filter { it.kind == kind }.map { it.name }
 
 fun fieldsFor(kind: String, category: String): List<FormField> =
-    (if (kind == "INCOME") INCOME_CATEGORIES[category] else EXPENSE_CATEGORIES[category]) ?: emptyList()
+    (if (kind == "INCOME") INCOME_CATEGORIES[category] else EXPENSE_CATEGORIES[category])
+        ?: CustomCategories.items.firstOrNull { it.name == category && it.kind == kind }?.fields
+        ?: emptyList()
 
 /** Category name for a stored posting reference. Older entries carry no category. */
 fun categoryName(externalRef: String, kind: String): String = when {

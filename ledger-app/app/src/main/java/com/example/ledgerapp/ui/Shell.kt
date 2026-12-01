@@ -98,6 +98,8 @@ sealed class Route {
     data object Reminders : Route()
     data object Backup : Route()
     data object Settings : Route()
+    data object Categories : Route()
+    data object NewCategory : Route()
 }
 
 enum class AppTab(val label: String, val glyph: String) {
@@ -163,6 +165,7 @@ fun AppShell(
     lockOn: Boolean,
     onSetLock: (Boolean) -> Unit,
     onLockNow: () -> Unit,
+    onSaveCategory: (CustomCategory) -> Unit,
     onMarkChitPaid: (String) -> Unit,
     onRecordPrize: (String, Map<String, String>) -> Unit,
     onSaveInventory: (InventoryKind, String, Map<String, String>) -> Unit,
@@ -245,6 +248,7 @@ fun AppShell(
                         onReminders = { route = Route.Reminders },
                         onBackup = { route = Route.Backup },
                         onSettings = { route = Route.Settings },
+                        onCategories = { route = Route.Categories },
                         onComing = { title, body -> route = Route.Coming(title, body) },
                     )
                 }
@@ -545,6 +549,17 @@ fun AppShell(
                     onLockNow = onLockNow,
                     onBack = { route = Route.Tabs },
                 )
+                Route.Categories -> CategoriesScreen(
+                    onNew = { route = Route.NewCategory },
+                    onBack = { route = Route.Tabs },
+                )
+                Route.NewCategory -> NewCategoryScreen(
+                    onBack = { route = Route.Categories },
+                    onSave = { category ->
+                        onSaveCategory(category)
+                        route = Route.Categories
+                    },
+                )
                 is Route.Coming -> ComingScreen(
                     title = current.title,
                     body = current.body,
@@ -594,6 +609,7 @@ fun MoreScreen(
     onReminders: () -> Unit,
     onBackup: () -> Unit,
     onSettings: () -> Unit,
+    onCategories: () -> Unit,
     onComing: (String, String) -> Unit,
 ) {
     Column(
@@ -604,7 +620,7 @@ fun MoreScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("More", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-        LinkList(listOf("Assets" to onAssets, "Inventory and real estate" to onInventory, "Pledges" to onPledges, "Borrowers and loans" to onBorrowers, "Chit funds" to onChits, "PF (EPF, PPF, VPF)" to onPf, "Trading" to onTrading, "Business transfers" to onBusiness, "Recurring entries" to onRecurring, "Budgets" to onBudgets, "Obligations (due dates)" to onObligations, "Reminders" to onReminders, "Backup and restore" to onBackup, "Settings" to onSettings))
+        LinkList(listOf("Assets" to onAssets, "Inventory and real estate" to onInventory, "Pledges" to onPledges, "Borrowers and loans" to onBorrowers, "Chit funds" to onChits, "PF (EPF, PPF, VPF)" to onPf, "Trading" to onTrading, "Business transfers" to onBusiness, "Recurring entries" to onRecurring, "Budgets" to onBudgets, "Obligations (due dates)" to onObligations, "Reminders" to onReminders, "Backup and restore" to onBackup, "Settings" to onSettings, "Categories" to onCategories))
         LinkList(
             COMING_MORE.map { title ->
                 title to { onComing(title, "This section is not in this build yet.") }

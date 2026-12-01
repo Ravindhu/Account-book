@@ -220,6 +220,14 @@ data class ObligationEventEntity(
     val createdAt: Long,
 )
 
+@Entity(tableName = "custom_categories")
+data class CustomCategoryEntity(
+    @PrimaryKey val name: String,
+    val kind: String,
+    val fieldsJson: String,
+    val createdAt: Long,
+)
+
 data class AccountWithBalance(
     @Embedded val account: AccountEntity,
     val balanceMinor: Long,
@@ -689,6 +697,24 @@ abstract class ObligationDao {
     abstract suspend fun insertEvent(event: ObligationEventEntity)
 }
 
+val MIGRATION_10_11 = object : Migration(10, 11) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `custom_categories` (`name` TEXT NOT NULL, `kind` TEXT NOT NULL, " +
+                "`fieldsJson` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, PRIMARY KEY(`name`))",
+        )
+    }
+}
+
+@Dao
+abstract class CustomCategoryDao {
+    @Insert
+    abstract suspend fun insert(category: CustomCategoryEntity)
+
+    @Query("SELECT * FROM custom_categories ORDER BY createdAt")
+    abstract suspend fun getAll(): List<CustomCategoryEntity>
+}
+
 @Database(
     entities = [
         AccountEntity::class,
@@ -709,8 +735,9 @@ abstract class ObligationDao {
         BudgetEntity::class,
         ObligationEntity::class,
         ObligationEventEntity::class,
+        CustomCategoryEntity::class,
     ],
-    version = 10,
+    version = 11,
     exportSchema = false,
 )
 abstract class LedgerDatabase : RoomDatabase() {
@@ -742,6 +769,8 @@ abstract class LedgerDatabase : RoomDatabase() {
 
     abstract fun obligationDao(): ObligationDao
 
+    abstract fun customCategoryDao(): CustomCategoryDao
+
     companion object {
         fun open(context: Context, passphrase: ByteArray): LedgerDatabase {
             System.loadLibrary("sqlcipher")
@@ -751,7 +780,7 @@ abstract class LedgerDatabase : RoomDatabase() {
                 "account-book.db",
             )
                 .openHelperFactory(SupportOpenHelperFactory(passphrase))
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11)
                 .build()
         }
     }

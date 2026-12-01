@@ -104,6 +104,11 @@ import com.example.ledgerapp.data.BusinessTransferEntity
 import com.example.ledgerapp.data.BusinessValuationEntity
 import com.example.ledgerapp.business.summarizeBusiness
 import com.example.ledgerapp.data.RecurringEntity
+import com.example.ledgerapp.data.CustomCategoryEntity
+import com.example.ledgerapp.ui.CustomCategories
+import com.example.ledgerapp.ui.CustomCategory
+import com.example.ledgerapp.ui.decodeFields
+import com.example.ledgerapp.ui.encodeFields
 import com.example.ledgerapp.recurring.DueItem
 import com.example.ledgerapp.recurring.RecurringDraft
 import com.example.ledgerapp.data.BudgetEntity
@@ -230,6 +235,7 @@ class MainActivity : FragmentActivity() {
                     onSkipObligation = ::skipObligation,
                     lockOn = lockOn,
                     onSetLock = ::changeLockFromSettings,
+                    onSaveCategory = ::saveCustomCategory,
                     onLockNow = ::lockNow,
                     backup = BackupUi(
                         hasRestoreFile = restoreFileState.value != null,
@@ -1104,6 +1110,27 @@ class MainActivity : FragmentActivity() {
         restorePreviewState.value = null
     }
 
+    private fun saveCustomCategory(category: CustomCategory) {
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    database.customCategoryDao().insert(
+                        CustomCategoryEntity(
+                            name = category.name,
+                            kind = category.kind,
+                            fieldsJson = encodeFields(category.fields),
+                            createdAt = System.currentTimeMillis(),
+                        ),
+                    )
+                }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not save category", error)
+                Toast.makeText(this@MainActivity, "The category could not be saved.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     private suspend fun loadAccounts() {
         try {
             val (loadedAccounts, loadedEntries, foreign) = withContext(Dispatchers.IO) {
@@ -1160,6 +1187,11 @@ class MainActivity : FragmentActivity() {
             val loadedObligations = withContext(Dispatchers.IO) { database.obligationDao().getAll() }
             obligations.clear()
             obligations.addAll(loadedObligations)
+            val loadedCategories = withContext(Dispatchers.IO) { database.customCategoryDao().getAll() }
+            CustomCategories.items.clear()
+            CustomCategories.items.addAll(
+                loadedCategories.map { CustomCategory(it.name, it.kind, decodeFields(it.fieldsJson)) },
+            )
             netWorth = netWorthMinor(loadedAccounts, foreign) +
                 summarizeBusiness(loadedBizTransfers, loadedBizValuations).valueMinor
             storageError = null
@@ -1315,6 +1347,7 @@ private fun AccountBookScreen(
     lockOn: Boolean,
     onSetLock: (Boolean) -> Unit,
     onLockNow: () -> Unit,
+    onSaveCategory: (CustomCategory) -> Unit,
 ) {
     when {
         locked -> LockScreen(message = lockMessage, onAuthenticate = onAuthenticate)
@@ -1371,6 +1404,7 @@ private fun AccountBookScreen(
             lockOn = lockOn,
             onSetLock = onSetLock,
             onLockNow = onLockNow,
+            onSaveCategory = onSaveCategory,
             accountsContent = {
                 AccountsScreen(accounts = accounts, onSaveAccount = onSaveAccount)
             },
