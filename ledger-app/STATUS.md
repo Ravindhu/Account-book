@@ -2,7 +2,8 @@
 
 ## Implemented
 - T-001 Project skeleton: Gradle multi-module (`core-model`, `core-calc`), Kotlin 2.0.21, JUnit 5.
-- Android app scaffold: Compose single-activity app in `app`, connected to both core modules.
+- Android app: first-run account setup and account list, connected to both core modules.
+- Account metadata and opening ledger postings persist in a Room database encrypted with SQLCipher; its passphrase is wrapped by Android Keystore.
 - T-002 Money: `Money` in minor units, `HALF_EVEN` rounding, currency exponents, currency-mismatch refusal.
 - Interest: simple (CALCULATIONS section 4), compound (section 5).
 - EMI: monthly installment (section 6).
@@ -26,11 +27,11 @@
 - FIFO example (sell 15 of 10@100 and 10@120 for 1950): gains 300 and 50, total 350: checked by hand.
 
 ## Not verified
-- The Android app has not been run on an emulator or device.
+- The Android account setup has not been run on an emulator or device.
 
 ## Known issues
 - None open in the calculation core. The code has not been compiled yet, so compile errors are possible.
 
 ## Next
-- T-003 Room and SQLCipher (Android module; needs the Android SDK).
+- Expand the encrypted Room schema and app screens to cover the remaining account-book features.
 - Pure calculations are complete for the spec. Remaining work is Android-only: Room, screens, reminders, reports, backup.

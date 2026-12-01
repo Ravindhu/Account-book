@@ -11,3 +11,4 @@ cd ledger-app
 ```
 
 The APK is written to `ledger-app/app/build/outputs/apk/debug/app-debug.apk`.
+On first launch, create an account and optionally enter its opening balance. Account data is stored in an encrypted local database.
