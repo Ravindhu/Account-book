@@ -132,6 +132,7 @@ import com.example.ledgerapp.ui.toInrMinor
 import androidx.compose.material3.FilterChip
 import com.example.ledgerapp.ui.AppShell
 import com.example.ledgerapp.ui.CATEGORY_REF_PREFIX
+import com.example.ledgerapp.ui.AppSettings
 import com.example.ledgerapp.ui.LedgerTheme
 import com.example.ledgerapp.ui.ThemeMode
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -197,6 +198,7 @@ class MainActivity : FragmentActivity() {
         autoLockMinutes = getSharedPreferences(PREFS, MODE_PRIVATE).getInt(KEY_AUTO_LOCK_MINUTES, 5)
         blockCapture = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(KEY_BLOCK_CAPTURE, true)
         applyCaptureBlock()
+        AppSettings.init(getSharedPreferences(PREFS, MODE_PRIVATE))
         try {
             database = LedgerDatabase.open(this, SecureStorageKey(this).getOrCreate())
         } catch (error: SecureStorageException) {
