@@ -1,7 +1,8 @@
 # Build status
 
-## Done (written, not yet compiled)
+## Implemented
 - T-001 Project skeleton: Gradle multi-module (`core-model`, `core-calc`), Kotlin 2.0.21, JUnit 5.
+- Android app scaffold: Compose single-activity app in `app`, connected to both core modules.
 - T-002 Money: `Money` in minor units, `HALF_EVEN` rounding, currency exponents, currency-mismatch refusal.
 - Interest: simple (CALCULATIONS section 4), compound (section 5).
 - EMI: monthly installment (section 6).
@@ -15,6 +16,8 @@
 - Net worth (section 11): any unknown value makes the total unknown, never zero.
 
 ## Verified
+- `./gradlew assembleDebug` succeeds and produces `app/build/outputs/apk/debug/app-debug.apk`.
+- `./gradlew test` passes for `core-model` and `core-calc`.
 - Expected values were checked with an independent Python calculation:
   EMI 8884.88; simple 872.60; compound annual 100.00; compound monthly 12% 126.83; compound 10% for 182 days 48.67; half-even rounding 0.125 → 0.12, 0.135 → 0.14.
 - Ledger test logic reviewed by hand; not executed.
@@ -23,14 +26,11 @@
 - FIFO example (sell 15 of 10@100 and 10@120 for 1950): gains 300 and 50, total 350: checked by hand.
 
 ## Not verified
-- `gradle test` could not run: Gradle plugin and Maven repositories are unreachable from the build environment.
-  Run `./gradlew test` on a machine with network access.
+- The Android app has not been run on an emulator or device.
 
 ## Known issues
 - None open in the calculation core. The code has not been compiled yet, so compile errors are possible.
 
 ## Next
-- Run tests on a machine with network. Fix any failures.
-- Run `gradle test` (all modules). Expect to fix small compile errors on first run.
 - T-003 Room and SQLCipher (Android module; needs the Android SDK).
 - Pure calculations are complete for the spec. Remaining work is Android-only: Room, screens, reminders, reports, backup.

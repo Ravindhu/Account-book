@@ -1,2 +1,13 @@
 # Account-book
 Clone of Account book mobile app 
+
+## Build the Android debug APK
+
+The Android application is in `ledger-app/app`. With JDK 17 and Android SDK 35 installed, run:
+
+```sh
+cd ledger-app
+./gradlew assembleDebug
+```
+
+The APK is written to `ledger-app/app/build/outputs/apk/debug/app-debug.apk`.
