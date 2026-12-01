@@ -70,6 +70,24 @@ data class AssetEntity(
     val createdAt: Long,
 )
 
+@Entity(tableName = "inventory")
+data class InventoryEntity(
+    @PrimaryKey val id: String,
+    val kind: String,
+    val name: String,
+    val fieldsJson: String,
+    val createdAt: Long,
+)
+
+@Entity(tableName = "pledges")
+data class PledgeEntity(
+    @PrimaryKey val id: String,
+    val lender: String,
+    val itemId: String,
+    val fieldsJson: String,
+    val createdAt: Long,
+)
+
 data class AccountWithBalance(
     @Embedded val account: AccountEntity,
     val balanceMinor: Long,
@@ -296,15 +314,59 @@ abstract class AssetDao {
     abstract suspend fun getAll(): List<AssetEntity>
 }
 
+val MIGRATION_3_4 = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `inventory` (`id` TEXT NOT NULL, `kind` TEXT NOT NULL, " +
+                "`name` TEXT NOT NULL, `fieldsJson` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, " +
+                "PRIMARY KEY(`id`))",
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `pledges` (`id` TEXT NOT NULL, `lender` TEXT NOT NULL, " +
+                "`itemId` TEXT NOT NULL, `fieldsJson` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, " +
+                "PRIMARY KEY(`id`))",
+        )
+    }
+}
+
+@Dao
+abstract class InventoryDao {
+    @Insert
+    abstract suspend fun insert(item: InventoryEntity)
+
+    @Query("SELECT * FROM inventory ORDER BY createdAt")
+    abstract suspend fun getAll(): List<InventoryEntity>
+}
+
+@Dao
+abstract class PledgeDao {
+    @Insert
+    abstract suspend fun insert(pledge: PledgeEntity)
+
+    @Query("SELECT * FROM pledges ORDER BY createdAt")
+    abstract suspend fun getAll(): List<PledgeEntity>
+}
+
 @Database(
-    entities = [AccountEntity::class, LedgerTransactionEntity::class, PostingEntity::class, AssetEntity::class],
-    version = 3,
+    entities = [
+        AccountEntity::class,
+        LedgerTransactionEntity::class,
+        PostingEntity::class,
+        AssetEntity::class,
+        InventoryEntity::class,
+        PledgeEntity::class,
+    ],
+    version = 4,
     exportSchema = false,
 )
 abstract class LedgerDatabase : RoomDatabase() {
     abstract fun accountDao(): AccountDao
 
     abstract fun assetDao(): AssetDao
+
+    abstract fun inventoryDao(): InventoryDao
+
+    abstract fun pledgeDao(): PledgeDao
 
     companion object {
         fun open(context: Context, passphrase: ByteArray): LedgerDatabase {
@@ -315,7 +377,7 @@ abstract class LedgerDatabase : RoomDatabase() {
                 "account-book.db",
             )
                 .openHelperFactory(SupportOpenHelperFactory(passphrase))
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build()
         }
     }

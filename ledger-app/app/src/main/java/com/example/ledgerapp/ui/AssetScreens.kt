@@ -154,7 +154,7 @@ fun AssetFormScreen(
 }
 
 @Composable
-private fun AssetFieldInput(field: FormField, value: String, onChange: (String) -> Unit) {
+fun AssetFieldInput(field: FormField, value: String, onChange: (String) -> Unit) {
     when (field.kind) {
         FieldKind.AMOUNT -> OutlinedTextField(
             value = value,

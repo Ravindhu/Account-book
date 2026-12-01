@@ -82,6 +82,10 @@ import androidx.fragment.app.FragmentActivity
 import androidx.compose.runtime.Composable
 import com.example.ledgerapp.data.EntryRow
 import com.example.ledgerapp.data.AssetEntity
+import com.example.ledgerapp.data.InventoryEntity
+import com.example.ledgerapp.data.PledgeEntity
+import com.example.ledgerapp.inventory.InventoryKind
+import com.example.ledgerapp.assets.encodeAssetFields as encodeFields
 import com.example.ledgerapp.assets.AssetType
 import com.example.ledgerapp.assets.encodeAssetFields
 import com.example.ledgerapp.data.FxPostingRow
@@ -97,6 +101,8 @@ class MainActivity : FragmentActivity() {
     private val accounts = mutableStateListOf<AccountWithBalance>()
     private val entries = mutableStateListOf<EntryRow>()
     private val assets = mutableStateListOf<AssetEntity>()
+    private val inventory = mutableStateListOf<InventoryEntity>()
+    private val pledges = mutableStateListOf<PledgeEntity>()
     private var netWorth by mutableStateOf(0L)
     private var isLoading by mutableStateOf(true)
     private var storageError by mutableStateOf<String?>(null)
@@ -128,6 +134,10 @@ class MainActivity : FragmentActivity() {
                     netWorthMinor = netWorth,
                     assets = assets,
                     onSaveAsset = ::saveAsset,
+                    inventory = inventory,
+                    pledges = pledges,
+                    onSaveInventory = ::saveInventory,
+                    onSavePledge = ::savePledge,
                     onAuthenticate = ::requireUnlock,
                     onSaveAccount = ::saveAccount,
                     onLockChoice = ::setFingerprintLock,
@@ -298,6 +308,50 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    private fun saveInventory(kind: InventoryKind, name: String, values: Map<String, String>) {
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    database.inventoryDao().insert(
+                        InventoryEntity(
+                            id = UUID.randomUUID().toString(),
+                            kind = kind.name,
+                            name = name,
+                            fieldsJson = encodeFields(values),
+                            createdAt = System.currentTimeMillis(),
+                        ),
+                    )
+                }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not save inventory item", error)
+                Toast.makeText(this@MainActivity, "The item could not be saved. Check device storage.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun savePledge(lender: String, values: Map<String, String>) {
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    database.pledgeDao().insert(
+                        PledgeEntity(
+                            id = UUID.randomUUID().toString(),
+                            lender = lender,
+                            itemId = values["item"].orEmpty(),
+                            fieldsJson = encodeFields(values),
+                            createdAt = System.currentTimeMillis(),
+                        ),
+                    )
+                }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not save pledge", error)
+                Toast.makeText(this@MainActivity, "The pledge could not be saved. Check device storage.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     private suspend fun loadAccounts() {
         try {
             val (loadedAccounts, loadedEntries, foreign) = withContext(Dispatchers.IO) {
@@ -315,6 +369,12 @@ class MainActivity : FragmentActivity() {
             val loadedAssets = withContext(Dispatchers.IO) { database.assetDao().getAll() }
             assets.clear()
             assets.addAll(loadedAssets)
+            val loadedInventory = withContext(Dispatchers.IO) { database.inventoryDao().getAll() }
+            val loadedPledges = withContext(Dispatchers.IO) { database.pledgeDao().getAll() }
+            inventory.clear()
+            inventory.addAll(loadedInventory)
+            pledges.clear()
+            pledges.addAll(loadedPledges)
             netWorth = netWorthMinor(loadedAccounts, foreign)
             storageError = null
         } catch (error: SQLException) {
@@ -430,6 +490,10 @@ private fun AccountBookScreen(
     onSaveCategoryEntry: (String, String, String, String, LocalDate, String, String?) -> Unit,
     assets: List<AssetEntity>,
     onSaveAsset: (AssetType, String, Map<String, String>) -> Unit,
+    inventory: List<InventoryEntity>,
+    pledges: List<PledgeEntity>,
+    onSaveInventory: (InventoryKind, String, Map<String, String>) -> Unit,
+    onSavePledge: (String, Map<String, String>) -> Unit,
 ) {
     when {
         locked -> LockScreen(message = lockMessage, onAuthenticate = onAuthenticate)
@@ -447,6 +511,10 @@ private fun AccountBookScreen(
             netWorthMinor = netWorthMinor,
             assets = assets,
             onSaveAsset = onSaveAsset,
+            inventory = inventory,
+            pledges = pledges,
+            onSaveInventory = onSaveInventory,
+            onSavePledge = onSavePledge,
             accountsContent = {
                 AccountsScreen(accounts = accounts, onSaveAccount = onSaveAccount)
             },

@@ -28,6 +28,9 @@ import androidx.compose.ui.unit.dp
 import com.example.ledgerapp.assets.AssetType
 import com.example.ledgerapp.data.AccountWithBalance
 import com.example.ledgerapp.data.AssetEntity
+import com.example.ledgerapp.data.InventoryEntity
+import com.example.ledgerapp.data.PledgeEntity
+import com.example.ledgerapp.inventory.InventoryKind
 import com.example.ledgerapp.data.EntryRow
 import java.time.LocalDate
 
@@ -42,6 +45,11 @@ sealed class Route {
     data object AssetPick : Route()
     data class AssetNew(val type: AssetType) : Route()
     data class AssetDetail(val id: String) : Route()
+    data object Inventory : Route()
+    data class InvNew(val kind: InventoryKind) : Route()
+    data class InvDetail(val id: String) : Route()
+    data object Pledges : Route()
+    data object PledgeNew : Route()
 }
 
 enum class AppTab(val label: String, val glyph: String) {
@@ -72,6 +80,10 @@ fun AppShell(
     accountsContent: @Composable () -> Unit,
     assets: List<AssetEntity>,
     onSaveAsset: (AssetType, String, Map<String, String>) -> Unit,
+    inventory: List<InventoryEntity>,
+    pledges: List<PledgeEntity>,
+    onSaveInventory: (InventoryKind, String, Map<String, String>) -> Unit,
+    onSavePledge: (String, Map<String, String>) -> Unit,
     onSaveCategoryEntry: (
         kind: String,
         category: String,
@@ -121,6 +133,8 @@ fun AppShell(
                     )
                     AppTab.MORE -> MoreScreen(
                         onAssets = { route = Route.Assets },
+                        onInventory = { route = Route.Inventory },
+                        onPledges = { route = Route.Pledges },
                         onComing = { title, body -> route = Route.Coming(title, body) },
                     )
                 }
@@ -180,6 +194,44 @@ fun AppShell(
                         AssetDetailScreen(asset = asset, onBack = { route = Route.Assets })
                     }
                 }
+                Route.Inventory -> InventoryScreen(
+                    items = inventory,
+                    pledges = pledges,
+                    onOpen = { id -> route = Route.InvDetail(id) },
+                    onAdd = { kind -> route = Route.InvNew(kind) },
+                    onPledges = { route = Route.Pledges },
+                    onBack = { route = Route.Tabs },
+                )
+                is Route.InvNew -> InventoryFormScreen(
+                    kind = current.kind,
+                    onBack = { route = Route.Inventory },
+                    onSave = { name, values ->
+                        onSaveInventory(current.kind, name, values)
+                        route = Route.Inventory
+                    },
+                )
+                is Route.InvDetail -> {
+                    val item = inventory.firstOrNull { it.id == current.id }
+                    if (item == null) {
+                        ComingScreen("Item", "This item is no longer available.", onBack = { route = Route.Inventory })
+                    } else {
+                        InventoryDetailScreen(item = item, pledges = pledges, onBack = { route = Route.Inventory })
+                    }
+                }
+                Route.Pledges -> PledgesScreen(
+                    items = inventory,
+                    pledges = pledges,
+                    onNew = { route = Route.PledgeNew },
+                    onBack = { route = Route.Tabs },
+                )
+                Route.PledgeNew -> PledgeFormScreen(
+                    items = inventory.filter { item -> pledges.none { it.itemId == item.id } },
+                    onBack = { route = Route.Pledges },
+                    onSave = { lender, values ->
+                        onSavePledge(lender, values)
+                        route = Route.Pledges
+                    },
+                )
                 is Route.Coming -> ComingScreen(
                     title = current.title,
                     body = current.body,
@@ -214,7 +266,12 @@ fun ReportsScreen(
 }
 
 @Composable
-fun MoreScreen(onAssets: () -> Unit, onComing: (String, String) -> Unit) {
+fun MoreScreen(
+    onAssets: () -> Unit,
+    onInventory: () -> Unit,
+    onPledges: () -> Unit,
+    onComing: (String, String) -> Unit,
+) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -223,7 +280,7 @@ fun MoreScreen(onAssets: () -> Unit, onComing: (String, String) -> Unit) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("More", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-        LinkList(listOf("Assets" to onAssets))
+        LinkList(listOf("Assets" to onAssets, "Inventory and real estate" to onInventory, "Pledges" to onPledges))
         LinkList(
             COMING_MORE.map { title ->
                 title to { onComing(title, "This section is not in this build yet.") }
