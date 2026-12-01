@@ -166,6 +166,7 @@ class MainActivity : FragmentActivity() {
     private var isLoading by mutableStateOf(true)
     private var storageError by mutableStateOf<String?>(null)
     private var locked by mutableStateOf(true)
+    private var lockOn by mutableStateOf(false)
     private var lockMessage by mutableStateOf("Unlock with your fingerprint or screen lock to continue.")
     private val period = PeriodState()
     private lateinit var database: LedgerDatabase
@@ -173,6 +174,7 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         locked = lockEnabled()
+        lockOn = locked
         try {
             database = LedgerDatabase.open(this, SecureStorageKey(this).getOrCreate())
         } catch (error: SecureStorageException) {
@@ -226,6 +228,9 @@ class MainActivity : FragmentActivity() {
                     onSaveObligation = ::saveObligation,
                     onPayObligation = ::payObligation,
                     onSkipObligation = ::skipObligation,
+                    lockOn = lockOn,
+                    onSetLock = ::changeLockFromSettings,
+                    onLockNow = ::lockNow,
                     backup = BackupUi(
                         hasRestoreFile = restoreFileState.value != null,
                         restorePreview = restorePreviewState.value,
@@ -270,6 +275,29 @@ class MainActivity : FragmentActivity() {
     /** Chosen on the first account setup screen. Applies from the next time the app is opened. */
     private fun setFingerprintLock(enabled: Boolean) {
         getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(KEY_FINGERPRINT_LOCK, enabled).apply()
+        lockOn = enabled
+    }
+
+    /** From Settings. Turning the lock on needs a fingerprint or screen lock already set up on the phone. */
+    private fun changeLockFromSettings(enabled: Boolean) {
+        if (enabled) {
+            val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                BiometricManager.Authenticators.DEVICE_CREDENTIAL
+            if (BiometricManager.from(this).canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) {
+                Toast.makeText(this, "Set up a fingerprint or screen lock on this phone first.", Toast.LENGTH_LONG).show()
+                return
+            }
+        }
+        setFingerprintLock(enabled)
+    }
+
+    private fun lockNow() {
+        if (!lockOn) {
+            Toast.makeText(this, "Turn on the app lock first.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        lockMessage = "Unlock with your fingerprint or screen lock to continue."
+        locked = true
     }
 
     /** Asks for fingerprint or the phone's screen lock. Nothing is shown until this succeeds. */
@@ -1284,6 +1312,9 @@ private fun AccountBookScreen(
     onPayObligation: (ObligationEntity) -> Unit,
     onSkipObligation: (ObligationEntity, String) -> Unit,
     backup: BackupUi,
+    lockOn: Boolean,
+    onSetLock: (Boolean) -> Unit,
+    onLockNow: () -> Unit,
 ) {
     when {
         locked -> LockScreen(message = lockMessage, onAuthenticate = onAuthenticate)
@@ -1337,6 +1368,9 @@ private fun AccountBookScreen(
             onPayObligation = onPayObligation,
             onSkipObligation = onSkipObligation,
             backup = backup,
+            lockOn = lockOn,
+            onSetLock = onSetLock,
+            onLockNow = onLockNow,
             accountsContent = {
                 AccountsScreen(accounts = accounts, onSaveAccount = onSaveAccount)
             },
