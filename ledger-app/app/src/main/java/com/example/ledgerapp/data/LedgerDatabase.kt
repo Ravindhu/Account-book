@@ -61,6 +61,15 @@ data class PostingEntity(
     val currency: String,
 )
 
+@Entity(tableName = "assets")
+data class AssetEntity(
+    @PrimaryKey val id: String,
+    val type: String,
+    val name: String,
+    val fieldsJson: String,
+    val createdAt: Long,
+)
+
 data class AccountWithBalance(
     @Embedded val account: AccountEntity,
     val balanceMinor: Long,
@@ -268,13 +277,34 @@ val MIGRATION_1_2 = object : Migration(1, 2) {
     }
 }
 
+val MIGRATION_2_3 = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `assets` (`id` TEXT NOT NULL, `type` TEXT NOT NULL, " +
+                "`name` TEXT NOT NULL, `fieldsJson` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, " +
+                "PRIMARY KEY(`id`))",
+        )
+    }
+}
+
+@Dao
+abstract class AssetDao {
+    @Insert
+    abstract suspend fun insert(asset: AssetEntity)
+
+    @Query("SELECT * FROM assets ORDER BY createdAt")
+    abstract suspend fun getAll(): List<AssetEntity>
+}
+
 @Database(
-    entities = [AccountEntity::class, LedgerTransactionEntity::class, PostingEntity::class],
-    version = 2,
+    entities = [AccountEntity::class, LedgerTransactionEntity::class, PostingEntity::class, AssetEntity::class],
+    version = 3,
     exportSchema = false,
 )
 abstract class LedgerDatabase : RoomDatabase() {
     abstract fun accountDao(): AccountDao
+
+    abstract fun assetDao(): AssetDao
 
     companion object {
         fun open(context: Context, passphrase: ByteArray): LedgerDatabase {
@@ -285,7 +315,7 @@ abstract class LedgerDatabase : RoomDatabase() {
                 "account-book.db",
             )
                 .openHelperFactory(SupportOpenHelperFactory(passphrase))
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
         }
     }

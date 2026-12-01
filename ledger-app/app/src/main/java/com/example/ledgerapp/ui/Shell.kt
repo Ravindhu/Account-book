@@ -25,7 +25,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.ledgerapp.assets.AssetType
 import com.example.ledgerapp.data.AccountWithBalance
+import com.example.ledgerapp.data.AssetEntity
 import com.example.ledgerapp.data.EntryRow
 import java.time.LocalDate
 
@@ -36,6 +38,10 @@ sealed class Route {
     data class Pick(val kind: String) : Route()
     data class Form(val kind: String, val category: String) : Route()
     data class Coming(val title: String, val body: String) : Route()
+    data object Assets : Route()
+    data object AssetPick : Route()
+    data class AssetNew(val type: AssetType) : Route()
+    data class AssetDetail(val id: String) : Route()
 }
 
 enum class AppTab(val label: String, val glyph: String) {
@@ -64,6 +70,8 @@ fun AppShell(
     period: PeriodState,
     netWorthMinor: Long,
     accountsContent: @Composable () -> Unit,
+    assets: List<AssetEntity>,
+    onSaveAsset: (AssetType, String, Map<String, String>) -> Unit,
     onSaveCategoryEntry: (
         kind: String,
         category: String,
@@ -112,6 +120,7 @@ fun AppShell(
                         onComing = { title, body -> route = Route.Coming(title, body) },
                     )
                     AppTab.MORE -> MoreScreen(
+                        onAssets = { route = Route.Assets },
                         onComing = { title, body -> route = Route.Coming(title, body) },
                     )
                 }
@@ -145,6 +154,32 @@ fun AppShell(
                         route = Route.Tabs
                     },
                 )
+                Route.Assets -> AssetsScreen(
+                    assets = assets,
+                    onOpen = { id -> route = Route.AssetDetail(id) },
+                    onAdd = { route = Route.AssetPick },
+                    onBack = { route = Route.Tabs },
+                )
+                Route.AssetPick -> AssetPickScreen(
+                    onPick = { type -> route = Route.AssetNew(type) },
+                    onBack = { route = Route.Assets },
+                )
+                is Route.AssetNew -> AssetFormScreen(
+                    type = current.type,
+                    onBack = { route = Route.AssetPick },
+                    onSave = { name, values ->
+                        onSaveAsset(current.type, name, values)
+                        route = Route.Assets
+                    },
+                )
+                is Route.AssetDetail -> {
+                    val asset = assets.firstOrNull { it.id == current.id }
+                    if (asset == null) {
+                        ComingScreen("Asset", "This asset is no longer available.", onBack = { route = Route.Assets })
+                    } else {
+                        AssetDetailScreen(asset = asset, onBack = { route = Route.Assets })
+                    }
+                }
                 is Route.Coming -> ComingScreen(
                     title = current.title,
                     body = current.body,
@@ -179,7 +214,7 @@ fun ReportsScreen(
 }
 
 @Composable
-fun MoreScreen(onComing: (String, String) -> Unit) {
+fun MoreScreen(onAssets: () -> Unit, onComing: (String, String) -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -188,6 +223,7 @@ fun MoreScreen(onComing: (String, String) -> Unit) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("More", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+        LinkList(listOf("Assets" to onAssets))
         LinkList(
             COMING_MORE.map { title ->
                 title to { onComing(title, "This section is not in this build yet.") }

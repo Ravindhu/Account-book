@@ -81,6 +81,9 @@ import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.compose.runtime.Composable
 import com.example.ledgerapp.data.EntryRow
+import com.example.ledgerapp.data.AssetEntity
+import com.example.ledgerapp.assets.AssetType
+import com.example.ledgerapp.assets.encodeAssetFields
 import com.example.ledgerapp.data.FxPostingRow
 import com.example.ledgerapp.ui.toInrMinor
 import androidx.compose.material3.FilterChip
@@ -93,6 +96,7 @@ import com.example.ledgerapp.ui.PeriodState
 class MainActivity : FragmentActivity() {
     private val accounts = mutableStateListOf<AccountWithBalance>()
     private val entries = mutableStateListOf<EntryRow>()
+    private val assets = mutableStateListOf<AssetEntity>()
     private var netWorth by mutableStateOf(0L)
     private var isLoading by mutableStateOf(true)
     private var storageError by mutableStateOf<String?>(null)
@@ -122,6 +126,8 @@ class MainActivity : FragmentActivity() {
                     lockMessage = lockMessage,
                     period = period,
                     netWorthMinor = netWorth,
+                    assets = assets,
+                    onSaveAsset = ::saveAsset,
                     onAuthenticate = ::requireUnlock,
                     onSaveAccount = ::saveAccount,
                     onLockChoice = ::setFingerprintLock,
@@ -270,6 +276,28 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    private fun saveAsset(type: AssetType, name: String, values: Map<String, String>) {
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    database.assetDao().insert(
+                        AssetEntity(
+                            id = UUID.randomUUID().toString(),
+                            type = type.name,
+                            name = name,
+                            fieldsJson = encodeAssetFields(values),
+                            createdAt = System.currentTimeMillis(),
+                        ),
+                    )
+                }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not save asset", error)
+                Toast.makeText(this@MainActivity, "The asset could not be saved. Check device storage.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     private suspend fun loadAccounts() {
         try {
             val (loadedAccounts, loadedEntries, foreign) = withContext(Dispatchers.IO) {
@@ -284,6 +312,9 @@ class MainActivity : FragmentActivity() {
             accounts.addAll(loadedAccounts)
             entries.clear()
             entries.addAll(loadedEntries)
+            val loadedAssets = withContext(Dispatchers.IO) { database.assetDao().getAll() }
+            assets.clear()
+            assets.addAll(loadedAssets)
             netWorth = netWorthMinor(loadedAccounts, foreign)
             storageError = null
         } catch (error: SQLException) {
@@ -397,6 +428,8 @@ private fun AccountBookScreen(
     onSaveAccount: (String, AccountType, Money, String?) -> Unit,
     onLockChoice: (Boolean) -> Unit,
     onSaveCategoryEntry: (String, String, String, String, LocalDate, String, String?) -> Unit,
+    assets: List<AssetEntity>,
+    onSaveAsset: (AssetType, String, Map<String, String>) -> Unit,
 ) {
     when {
         locked -> LockScreen(message = lockMessage, onAuthenticate = onAuthenticate)
@@ -412,6 +445,8 @@ private fun AccountBookScreen(
             entries = entries,
             period = period,
             netWorthMinor = netWorthMinor,
+            assets = assets,
+            onSaveAsset = onSaveAsset,
             accountsContent = {
                 AccountsScreen(accounts = accounts, onSaveAccount = onSaveAccount)
             },
