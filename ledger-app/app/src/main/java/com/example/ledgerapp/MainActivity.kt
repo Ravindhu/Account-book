@@ -25,6 +25,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -33,6 +34,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -64,6 +68,7 @@ class MainActivity : ComponentActivity() {
     private val accounts = mutableStateListOf<AccountWithBalance>()
     private var isLoading by mutableStateOf(true)
     private var storageError by mutableStateOf<String?>(null)
+    private var selectedScreen by mutableStateOf(AppScreen.HOME)
     private lateinit var database: LedgerDatabase
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -80,6 +85,8 @@ class MainActivity : ComponentActivity() {
                 accounts = accounts,
                 isLoading = isLoading,
                 storageError = storageError,
+                selectedScreen = selectedScreen,
+                onSelectScreen = { selectedScreen = it },
                 onSaveAccount = ::saveAccount,
             )
         }
@@ -189,10 +196,10 @@ private fun AccountBookScreen(
     accounts: List<AccountWithBalance>,
     isLoading: Boolean,
     storageError: String?,
+    selectedScreen: AppScreen,
+    onSelectScreen: (AppScreen) -> Unit,
     onSaveAccount: (String, AccountType, Money) -> Unit,
 ) {
-    var selectedScreen by rememberSaveable { mutableStateOf(AppScreen.HOME) }
-
     MaterialTheme {
         Surface(
             modifier = Modifier
@@ -209,8 +216,16 @@ private fun AccountBookScreen(
                             AppScreen.entries.forEach { screen ->
                                 NavigationBarItem(
                                     selected = selectedScreen == screen,
-                                    onClick = { selectedScreen = screen },
-                                    icon = {},
+                                    onClick = { onSelectScreen(screen) },
+                                    icon = {
+                                        Icon(
+                                            imageVector = when (screen) {
+                                                AppScreen.HOME -> Icons.Filled.Home
+                                                AppScreen.ACCOUNTS -> Icons.AutoMirrored.Filled.List
+                                            },
+                                            contentDescription = screen.label,
+                                        )
+                                    },
                                     label = { Text(screen.label) },
                                 )
                             }
@@ -220,12 +235,13 @@ private fun AccountBookScreen(
                     when (selectedScreen) {
                         AppScreen.HOME -> HomeScreen(
                             accounts = accounts,
-                            onViewAccounts = { selectedScreen = AppScreen.ACCOUNTS },
+                            onViewAccounts = { onSelectScreen(AppScreen.ACCOUNTS) },
                             modifier = Modifier.padding(contentPadding),
                         )
                         AppScreen.ACCOUNTS -> AccountsScreen(
                             accounts = accounts,
                             onSaveAccount = onSaveAccount,
+                            onViewHome = { onSelectScreen(AppScreen.HOME) },
                             modifier = Modifier.padding(contentPadding),
                         )
                     }
@@ -383,6 +399,7 @@ private fun AccountSetupScreen(onSaveAccount: (String, AccountType, Money) -> Un
 private fun AccountsScreen(
     accounts: List<AccountWithBalance>,
     onSaveAccount: (String, AccountType, Money) -> Unit,
+    onViewHome: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var isAddingAccount by rememberSaveable { mutableStateOf(false) }
@@ -404,6 +421,14 @@ private fun AccountsScreen(
             modifier = Modifier.padding(top = 6.dp, bottom = 20.dp),
             style = MaterialTheme.typography.bodyLarge,
         )
+        OutlinedButton(
+            onClick = onViewHome,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 16.dp),
+        ) {
+            Text("Go to Home")
+        }
         LazyColumn(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(12.dp),
