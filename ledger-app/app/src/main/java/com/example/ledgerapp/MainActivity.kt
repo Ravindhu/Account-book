@@ -1,5 +1,6 @@
 package com.example.ledgerapp
 
+import com.example.ledgerapp.assets.decodeAssetFields
 import android.view.WindowManager
 import android.os.SystemClock
 import android.database.SQLException
@@ -270,6 +271,7 @@ class MainActivity : FragmentActivity() {
                     onSetBlockCapture = ::setBlockCapture,
                     onDeleteBudget = ::deleteBudget,
                     onDeleteObligation = ::deleteObligation,
+                    onReleasePledge = ::releasePledge,
                     backup = BackupUi(
                         hasRestoreFile = restoreFileState.value != null,
                         restorePreview = restorePreviewState.value,
@@ -1217,6 +1219,28 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    private fun releasePledge(id: String, values: Map<String, String>) {
+        val pledge = pledges.firstOrNull { it.id == id } ?: return
+        lifecycleScope.launch {
+            try {
+                val fields = decodeAssetFields(pledge.fieldsJson).toMutableMap()
+                fields["status"] = "RELEASED"
+                fields["releaseDate"] = values["date"].orEmpty()
+                fields["releasePrincipal"] = values["principal"].orEmpty()
+                fields["releaseInterest"] = values["interest"].orEmpty()
+                fields["releaseAppraiser"] = values["appraiser"].orEmpty()
+                withContext(Dispatchers.IO) {
+                    database.pledgeDao().updateFields(id, encodeAssetFields(fields))
+                }
+                loadAccounts()
+                Toast.makeText(this@MainActivity, "Pledge released.", Toast.LENGTH_SHORT).show()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not release pledge", error)
+                Toast.makeText(this@MainActivity, "The pledge could not be released.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     private suspend fun loadAccounts() {
         try {
             val (loadedAccounts, loadedEntries, foreign) = withContext(Dispatchers.IO) {
@@ -1445,6 +1469,7 @@ private fun AccountBookScreen(
     onSetBlockCapture: (Boolean) -> Unit,
     onDeleteBudget: (String) -> Unit,
     onDeleteObligation: (String) -> Unit,
+    onReleasePledge: (String, Map<String, String>) -> Unit,
 ) {
     when {
         locked -> LockScreen(message = lockMessage, onAuthenticate = onAuthenticate)
@@ -1510,6 +1535,7 @@ private fun AccountBookScreen(
             onSetBlockCapture = onSetBlockCapture,
             onDeleteBudget = onDeleteBudget,
             onDeleteObligation = onDeleteObligation,
+            onReleasePledge = onReleasePledge,
             accountsContent = {
                 AccountsScreen(accounts = accounts, onSaveAccount = onSaveAccount)
             },

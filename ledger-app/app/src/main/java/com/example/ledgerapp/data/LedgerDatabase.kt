@@ -485,6 +485,9 @@ abstract class PledgeDao {
 
     @Query("SELECT * FROM pledges ORDER BY createdAt")
     abstract suspend fun getAll(): List<PledgeEntity>
+
+    @Query("UPDATE pledges SET fieldsJson = :json WHERE id = :id")
+    abstract suspend fun updateFields(id: String, json: String)
 }
 
 val MIGRATION_4_5 = object : Migration(4, 5) {

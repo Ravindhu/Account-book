@@ -1,5 +1,6 @@
 package com.example.ledgerapp.ui
 
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -193,13 +194,15 @@ fun PledgesScreen(
     items: List<InventoryEntity>,
     pledges: List<PledgeEntity>,
     onNew: () -> Unit,
+    onRelease: (PledgeEntity) -> Unit,
     onBack: () -> Unit,
 ) {
     val today = remember { LocalDate.now() }
     val itemRows = items.map { calcInventory(it, today) }
-    val rows = pledges.map { calcPledge(it, itemRows) }
-    val loanTotal = rows.sumOf { it.principal }
-    val pledgedValue = itemRows.filter { r -> pledges.any { it.itemId == r.id } }.sumOf { it.value ?: 0L }
+    val rows = pledges.map { it to calcPledge(it, itemRows) }
+    val active = pledges.filterNot { isReleased(it) }
+    val loanTotal = rows.filterNot { isReleased(it.first) }.sumOf { it.second.principal }
+    val pledgedValue = itemRows.filter { r -> active.any { it.itemId == r.id } }.sumOf { it.value ?: 0L }
 
     Column(
         modifier = Modifier
@@ -214,7 +217,8 @@ fun PledgesScreen(
             Text(formatInr(loanTotal), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
             MutedText("Items pledged: ${formatInr(pledgedValue)}")
         }
-        rows.forEach { p ->
+        rows.forEach { (pledge, p) ->
+            val released = isReleased(pledge)
             AppCard {
                 Row(horizontalArrangement = Arrangement.SpaceBetween) {
                     Column(modifier = Modifier.weight(1f)) {
@@ -223,12 +227,22 @@ fun PledgesScreen(
                     }
                     Text(formatInr(p.principal), fontWeight = FontWeight.SemiBold)
                 }
-                Row(horizontalArrangement = Arrangement.SpaceBetween) {
-                    MutedText("Due ${p.due.ifBlank { "not set" }}")
-                    Text(
-                        p.ltv?.let { "LTV ${"%.1f".format(it)}%" } ?: "No item value",
-                        color = if ((p.ltv ?: 0.0) > AppSettings.ltvWarning.toDouble()) ExpenseRed else IncomeGreen,
+                if (released) {
+                    MutedText("Released ${releaseDate(pledge).ifBlank { "date not set" }}")
+                    MutedText(
+                        "Interest and appraiser charges: ${formatInr(releaseCost(pledge))}",
                     )
+                } else {
+                    Row(horizontalArrangement = Arrangement.SpaceBetween) {
+                        MutedText("Due ${p.due.ifBlank { "not set" }}")
+                        Text(
+                            p.ltv?.let { "LTV ${"%.1f".format(it)}%" } ?: "No item value",
+                            color = if ((p.ltv ?: 0.0) > AppSettings.ltvWarning.toDouble()) ExpenseRed else IncomeGreen,
+                        )
+                    }
+                    OutlinedButton(onClick = { onRelease(pledge) }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Release pledge")
+                    }
                 }
             }
         }

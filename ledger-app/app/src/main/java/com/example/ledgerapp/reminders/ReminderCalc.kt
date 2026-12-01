@@ -68,6 +68,7 @@ fun buildReminders(
     }
 
     pledges.forEach { p ->
+        if (decodeAssetFields(p.fieldsJson)["status"] == "RELEASED") return@forEach
         val due = runCatching { LocalDate.parse(decodeAssetFields(p.fieldsJson)["due"].orEmpty()) }.getOrNull()
             ?: return@forEach
         val days = daysUntil(due)

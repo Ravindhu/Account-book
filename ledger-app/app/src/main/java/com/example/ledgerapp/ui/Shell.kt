@@ -100,6 +100,7 @@ sealed class Route {
     data object Backup : Route()
     data object Settings : Route()
     data object Categories : Route()
+    data class PledgeRelease(val pledge: PledgeEntity) : Route()
     data object NewCategory : Route()
 }
 
@@ -165,6 +166,7 @@ fun AppShell(
     onSkipObligation: (ObligationEntity, String) -> Unit,
     backup: BackupUi,
     onDeleteObligation: (String) -> Unit,
+    onReleasePledge: (String, Map<String, String>) -> Unit,
     autoLockMinutes: Int,
     onSetAutoLock: (Int) -> Unit,
     blockCapture: Boolean,
@@ -348,6 +350,7 @@ fun AppShell(
                     items = inventory,
                     pledges = pledges,
                     onNew = { route = Route.PledgeNew },
+                    onRelease = { pledge -> route = Route.PledgeRelease(pledge) },
                     onBack = { route = Route.Tabs },
                 )
                 Route.PledgeNew -> PledgeFormScreen(
@@ -593,6 +596,13 @@ fun AppShell(
                     onDelete = { id ->
                         onDeleteObligation(id)
                         route = Route.Obligations
+                    },
+                )
+                is Route.PledgeRelease -> PledgeReleaseScreen(
+                    onBack = { route = Route.Pledges },
+                    onSave = { values ->
+                        onReleasePledge(current.pledge.id, values)
+                        route = Route.Pledges
                     },
                 )
                 is Route.Coming -> ComingScreen(
