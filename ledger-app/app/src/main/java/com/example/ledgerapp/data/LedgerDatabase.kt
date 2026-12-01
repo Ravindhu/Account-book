@@ -176,6 +176,21 @@ data class BusinessValuationEntity(
     val createdAt: Long,
 )
 
+@Entity(tableName = "recurring_entries")
+data class RecurringEntity(
+    @PrimaryKey val id: String,
+    val kind: String,
+    val name: String,
+    val category: String,
+    val accountId: String,
+    val amountMinor: Long,
+    val frequency: String,
+    val startDate: String,
+    val endDate: String?,
+    val lastPostedDate: String?,
+    val createdAt: Long,
+)
+
 data class AccountWithBalance(
     @Embedded val account: AccountEntity,
     val balanceMinor: Long,
@@ -579,6 +594,29 @@ abstract class BusinessDao {
     abstract suspend fun getValuations(): List<BusinessValuationEntity>
 }
 
+val MIGRATION_8_9 = object : Migration(8, 9) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `recurring_entries` (`id` TEXT NOT NULL, `kind` TEXT NOT NULL, " +
+                "`name` TEXT NOT NULL, `category` TEXT NOT NULL, `accountId` TEXT NOT NULL, " +
+                "`amountMinor` INTEGER NOT NULL, `frequency` TEXT NOT NULL, `startDate` TEXT NOT NULL, " +
+                "`endDate` TEXT, `lastPostedDate` TEXT, `createdAt` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        )
+    }
+}
+
+@Dao
+abstract class RecurringDao {
+    @Insert
+    abstract suspend fun insert(rule: RecurringEntity)
+
+    @Query("SELECT * FROM recurring_entries ORDER BY createdAt DESC")
+    abstract suspend fun getAll(): List<RecurringEntity>
+
+    @Query("UPDATE recurring_entries SET lastPostedDate = :date WHERE id = :id")
+    abstract suspend fun setLastPosted(id: String, date: String)
+}
+
 @Database(
     entities = [
         AccountEntity::class,
@@ -595,8 +633,9 @@ abstract class BusinessDao {
         SymbolPriceEntity::class,
         BusinessTransferEntity::class,
         BusinessValuationEntity::class,
+        RecurringEntity::class,
     ],
-    version = 8,
+    version = 9,
     exportSchema = false,
 )
 abstract class LedgerDatabase : RoomDatabase() {
@@ -622,6 +661,8 @@ abstract class LedgerDatabase : RoomDatabase() {
 
     abstract fun businessDao(): BusinessDao
 
+    abstract fun recurringDao(): RecurringDao
+
     companion object {
         fun open(context: Context, passphrase: ByteArray): LedgerDatabase {
             System.loadLibrary("sqlcipher")
@@ -631,7 +672,7 @@ abstract class LedgerDatabase : RoomDatabase() {
                 "account-book.db",
             )
                 .openHelperFactory(SupportOpenHelperFactory(passphrase))
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
                 .build()
         }
     }

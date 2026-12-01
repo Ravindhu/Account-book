@@ -93,6 +93,9 @@ import com.example.ledgerapp.data.TradeEntity
 import com.example.ledgerapp.data.BusinessTransferEntity
 import com.example.ledgerapp.data.BusinessValuationEntity
 import com.example.ledgerapp.business.summarizeBusiness
+import com.example.ledgerapp.data.RecurringEntity
+import com.example.ledgerapp.recurring.DueItem
+import com.example.ledgerapp.recurring.RecurringDraft
 
 import com.example.ledgerapp.borrowers.repaymentOutstanding
 import com.example.ledgerapp.assets.parseRupees
@@ -124,6 +127,7 @@ class MainActivity : FragmentActivity() {
     private val prices = mutableStateListOf<SymbolPriceEntity>()
     private val bizTransfers = mutableStateListOf<BusinessTransferEntity>()
     private val bizValuations = mutableStateListOf<BusinessValuationEntity>()
+    private val recurring = mutableStateListOf<RecurringEntity>()
     private var netWorth by mutableStateOf(0L)
     private var isLoading by mutableStateOf(true)
     private var storageError by mutableStateOf<String?>(null)
@@ -179,6 +183,9 @@ class MainActivity : FragmentActivity() {
                     bizValuations = bizValuations,
                     onSaveTransfer = ::saveTransfer,
                     onSaveValuation = ::saveValuation,
+                    recurring = recurring,
+                    onSaveRecurring = ::saveRecurring,
+                    onConfirmRecurring = ::confirmRecurring,
                     onSaveInventory = ::saveInventory,
                     onSavePledge = ::savePledge,
                     onAuthenticate = ::requireUnlock,
@@ -691,6 +698,84 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    private fun saveRecurring(draft: RecurringDraft) {
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    database.recurringDao().insert(
+                        RecurringEntity(
+                            id = UUID.randomUUID().toString(),
+                            kind = draft.kind,
+                            name = draft.name.trim(),
+                            category = draft.category,
+                            accountId = draft.accountId,
+                            amountMinor = parseRupees(draft.amountText),
+                            frequency = draft.frequency.name,
+                            startDate = draft.startDate.toString(),
+                            endDate = draft.endDate?.toString(),
+                            lastPostedDate = null,
+                            createdAt = System.currentTimeMillis(),
+                        ),
+                    )
+                }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not save recurring entry", error)
+                Toast.makeText(this@MainActivity, "The recurring entry could not be saved.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** Posts one confirmed due date as a normal entry, then marks that date as confirmed. */
+    private fun confirmRecurring(item: DueItem) {
+        lifecycleScope.launch {
+            try {
+                val rule = item.rule
+                withContext(Dispatchers.IO) {
+                    val transactionId = UUID.randomUUID().toString()
+                    val isIncome = rule.kind == "INCOME"
+                    database.accountDao().addIncomeOrExpense(
+                        transaction = LedgerTransactionEntity(
+                            id = transactionId,
+                            date = item.date.toString(),
+                            description = rule.name,
+                            kind = rule.kind,
+                            createdAt = System.currentTimeMillis(),
+                            fxRate = null,
+                        ),
+                        postings = listOf(
+                            PostingEntity(
+                                id = UUID.randomUUID().toString(),
+                                transactionId = transactionId,
+                                accountRef = "ACCOUNT:${rule.accountId}",
+                                side = if (isIncome) "DEBIT" else "CREDIT",
+                                amountMinor = rule.amountMinor,
+                                currency = "INR",
+                            ),
+                            PostingEntity(
+                                id = UUID.randomUUID().toString(),
+                                transactionId = transactionId,
+                                accountRef = CATEGORY_REF_PREFIX + rule.category,
+                                side = if (isIncome) "CREDIT" else "DEBIT",
+                                amountMinor = rule.amountMinor,
+                                currency = "INR",
+                            ),
+                        ),
+                    )
+                    database.recurringDao().setLastPosted(rule.id, item.date.toString())
+                }
+                loadAccounts()
+                Toast.makeText(this@MainActivity, "Entry posted.", Toast.LENGTH_SHORT).show()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not post recurring entry", error)
+                Toast.makeText(this@MainActivity, "The entry could not be posted. Check device storage.", Toast.LENGTH_LONG).show()
+            } catch (error: IllegalArgumentException) {
+                Log.e(TAG, "Recurring entry was rejected", error)
+                Toast.makeText(this@MainActivity, error.message ?: "The entry is invalid.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     private suspend fun loadAccounts() {
         try {
             val (loadedAccounts, loadedEntries, foreign) = withContext(Dispatchers.IO) {
@@ -738,6 +823,9 @@ class MainActivity : FragmentActivity() {
             bizTransfers.addAll(loadedBizTransfers)
             bizValuations.clear()
             bizValuations.addAll(loadedBizValuations)
+            val loadedRecurring = withContext(Dispatchers.IO) { database.recurringDao().getAll() }
+            recurring.clear()
+            recurring.addAll(loadedRecurring)
             netWorth = netWorthMinor(loadedAccounts, foreign) +
                 summarizeBusiness(loadedBizTransfers, loadedBizValuations).valueMinor
             storageError = null
@@ -880,6 +968,9 @@ private fun AccountBookScreen(
     bizValuations: List<BusinessValuationEntity>,
     onSaveTransfer: (Map<String, String>) -> Unit,
     onSaveValuation: (Map<String, String>) -> Unit,
+    recurring: List<RecurringEntity>,
+    onSaveRecurring: (RecurringDraft) -> Unit,
+    onConfirmRecurring: (DueItem) -> Unit,
 ) {
     when {
         locked -> LockScreen(message = lockMessage, onAuthenticate = onAuthenticate)
@@ -923,6 +1014,9 @@ private fun AccountBookScreen(
             bizValuations = bizValuations,
             onSaveTransfer = onSaveTransfer,
             onSaveValuation = onSaveValuation,
+            recurring = recurring,
+            onSaveRecurring = onSaveRecurring,
+            onConfirmRecurring = onConfirmRecurring,
             accountsContent = {
                 AccountsScreen(accounts = accounts, onSaveAccount = onSaveAccount)
             },

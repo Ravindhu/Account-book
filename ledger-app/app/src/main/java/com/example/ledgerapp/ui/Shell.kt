@@ -32,6 +32,11 @@ import com.example.ledgerapp.data.ChitEntity
 import com.example.ledgerapp.data.BusinessTransferEntity
 import com.example.ledgerapp.data.BusinessValuationEntity
 import com.example.ledgerapp.business.summarizeBusiness
+import com.example.ledgerapp.data.RecurringEntity
+import com.example.ledgerapp.recurring.DueItem
+import com.example.ledgerapp.recurring.RecurringDraft
+import com.example.ledgerapp.recurring.dueItems
+import com.example.ledgerapp.recurring.netPerMonthMinor
 import com.example.ledgerapp.data.PfEntity
 import com.example.ledgerapp.data.SymbolPriceEntity
 import com.example.ledgerapp.data.TradeEntity
@@ -78,6 +83,8 @@ sealed class Route {
     data object Business : Route()
     data object BusinessTransferNew : Route()
     data object BusinessValuationNew : Route()
+    data object Recurring : Route()
+    data object RecurringNew : Route()
 }
 
 enum class AppTab(val label: String, val glyph: String) {
@@ -89,7 +96,7 @@ enum class AppTab(val label: String, val glyph: String) {
 }
 
 val COMING_REPORTS = listOf("Net worth history", "Asset summary", "Yearly summary")
-val COMING_MORE = listOf("Recurring entries", "Reminders", "Backup", "Settings")
+val COMING_MORE = listOf("Reminders", "Backup", "Settings")
 
 @Composable
 fun ScreenHeader(title: String, onBack: () -> Unit) {
@@ -130,6 +137,9 @@ fun AppShell(
     bizValuations: List<BusinessValuationEntity>,
     onSaveTransfer: (Map<String, String>) -> Unit,
     onSaveValuation: (Map<String, String>) -> Unit,
+    recurring: List<RecurringEntity>,
+    onSaveRecurring: (RecurringDraft) -> Unit,
+    onConfirmRecurring: (DueItem) -> Unit,
     onMarkChitPaid: (String) -> Unit,
     onRecordPrize: (String, Map<String, String>) -> Unit,
     onSaveInventory: (InventoryKind, String, Map<String, String>) -> Unit,
@@ -190,6 +200,7 @@ fun AppShell(
                         onPf = { route = Route.Pf },
                         onTrading = { route = Route.Trading },
                         onBusiness = { route = Route.Business },
+                        onRecurring = { route = Route.Recurring },
                         onComing = { title, body -> route = Route.Coming(title, body) },
                     )
                 }
@@ -429,6 +440,23 @@ fun AppShell(
                         route = Route.Business
                     },
                 )
+                Route.Recurring -> RecurringScreen(
+                    rules = recurring,
+                    dues = dueItems(recurring, LocalDate.now()),
+                    accounts = accounts,
+                    netPerMonthMinor = netPerMonthMinor(recurring, LocalDate.now()),
+                    onConfirm = onConfirmRecurring,
+                    onAdd = { route = Route.RecurringNew },
+                    onBack = { route = Route.Tabs },
+                )
+                Route.RecurringNew -> RecurringFormScreen(
+                    accounts = accounts,
+                    onBack = { route = Route.Recurring },
+                    onSave = { draft ->
+                        onSaveRecurring(draft)
+                        route = Route.Recurring
+                    },
+                )
                 is Route.Coming -> ComingScreen(
                     title = current.title,
                     body = current.body,
@@ -472,6 +500,7 @@ fun MoreScreen(
     onPf: () -> Unit,
     onTrading: () -> Unit,
     onBusiness: () -> Unit,
+    onRecurring: () -> Unit,
     onComing: (String, String) -> Unit,
 ) {
     Column(
@@ -482,7 +511,7 @@ fun MoreScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("More", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-        LinkList(listOf("Assets" to onAssets, "Inventory and real estate" to onInventory, "Pledges" to onPledges, "Borrowers and loans" to onBorrowers, "Chit funds" to onChits, "PF (EPF, PPF, VPF)" to onPf, "Trading" to onTrading, "Business transfers" to onBusiness))
+        LinkList(listOf("Assets" to onAssets, "Inventory and real estate" to onInventory, "Pledges" to onPledges, "Borrowers and loans" to onBorrowers, "Chit funds" to onChits, "PF (EPF, PPF, VPF)" to onPf, "Trading" to onTrading, "Business transfers" to onBusiness, "Recurring entries" to onRecurring))
         LinkList(
             COMING_MORE.map { title ->
                 title to { onComing(title, "This section is not in this build yet.") }
