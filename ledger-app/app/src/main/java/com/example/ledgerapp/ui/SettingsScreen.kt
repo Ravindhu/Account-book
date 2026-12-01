@@ -104,6 +104,32 @@ fun SettingsScreen(
                 Switch(checked = blockCapture, onCheckedChange = onSetBlockCapture)
             }
         }
-        MutedText("Currency (INR), financial year (April), reminder lead time (7 days) and pledge LTV warning (75%) are fixed in this build.")
+        AppCard {
+            Text("Reminder lead time", fontWeight = FontWeight.SemiBold)
+            MutedText("Due dates this close, or closer, show up on the bell.")
+            listOf(3, 7, 14).forEach { days ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().clickable { AppSettings.setLeadDays(days) },
+                ) {
+                    RadioButton(selected = AppSettings.leadDays == days, onClick = { AppSettings.setLeadDays(days) })
+                    Text("$days days")
+                }
+            }
+        }
+        AppCard {
+            Text("Pledge LTV warning", fontWeight = FontWeight.SemiBold)
+            MutedText("A pledge whose loan is a larger share of the item's value than this is flagged.")
+            listOf(60, 70, 75, 80).forEach { percent ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().clickable { AppSettings.setLtvWarning(percent) },
+                ) {
+                    RadioButton(selected = AppSettings.ltvWarning == percent, onClick = { AppSettings.setLtvWarning(percent) })
+                    Text("$percent%")
+                }
+            }
+        }
+        MutedText("Currency (INR) and financial year (April) are fixed in this build.")
     }
 }

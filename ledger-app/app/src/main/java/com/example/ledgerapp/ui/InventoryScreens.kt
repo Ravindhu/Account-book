@@ -32,7 +32,6 @@ import com.example.ledgerapp.data.InventoryEntity
 import com.example.ledgerapp.data.PledgeEntity
 import com.example.ledgerapp.assets.decodeAssetFields
 import com.example.ledgerapp.inventory.InventoryKind
-import com.example.ledgerapp.inventory.LTV_WARNING
 import com.example.ledgerapp.inventory.calcInventory
 import com.example.ledgerapp.inventory.calcPledge
 import com.example.ledgerapp.assets.parseRupees
@@ -228,7 +227,7 @@ fun PledgesScreen(
                     MutedText("Due ${p.due.ifBlank { "not set" }}")
                     Text(
                         p.ltv?.let { "LTV ${"%.1f".format(it)}%" } ?: "No item value",
-                        color = if ((p.ltv ?: 0.0) > LTV_WARNING) ExpenseRed else IncomeGreen,
+                        color = if ((p.ltv ?: 0.0) > AppSettings.ltvWarning.toDouble()) ExpenseRed else IncomeGreen,
                     )
                 }
             }
@@ -310,9 +309,9 @@ fun PledgeFormScreen(
                 Spacer(Modifier.height(10.dp))
                 Text(
                     "Loan is ${"%.1f".format(ltv)}% of the item's value.",
-                    color = if (ltv > LTV_WARNING) ExpenseRed else IncomeGreen,
+                    color = if (ltv > AppSettings.ltvWarning.toDouble()) ExpenseRed else IncomeGreen,
                 )
-                if (ltv > LTV_WARNING) MutedText("Above 75%: most lenders will not lend this much.")
+                if (ltv > AppSettings.ltvWarning.toDouble()) MutedText("Above 75%: most lenders will not lend this much.")
             }
         }
         error?.let { Text(it, color = ExpenseRed) }

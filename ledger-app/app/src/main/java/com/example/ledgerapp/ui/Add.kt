@@ -115,7 +115,7 @@ fun CategoryFormScreen(
                     FieldKind.AMOUNT -> OutlinedTextField(
                         value = values[i],
                         onValueChange = { values[i] = it },
-                        label = { Text(field.label) },
+                        label = { Text(amountLabel(field.label, selectedCurrency)) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.fillMaxWidth(),
@@ -211,3 +211,7 @@ fun CategoryFormScreen(
         }
     }
 }
+
+/** "Amount (₹)" becomes "Amount (USD)" when the entry is in a foreign-currency account. */
+private fun amountLabel(label: String, currency: String): String =
+    if (currency == "INR") label else label.replace("₹", currency)
