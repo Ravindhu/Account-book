@@ -1,0 +1,1160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ledger Prototype</title>
+<style>
+  :root { --bg:#f4f6f8; --card:#fff; --ink:#1d2330; --muted:#6b7485; --line:#e3e7ee;
+          --accent:#0f766e; --accent-2:#115e59; --in:#15803d; --out:#b91c1c; --warn:#b45309; --stale:#7c3aed; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:#dfe4ea; color:var(--ink); }
+  .phone { max-width:420px; margin:0 auto; height:100vh; max-height:860px; background:var(--bg); display:flex; flex-direction:column; overflow:hidden; box-shadow:0 0 0 1px #c7cdd6; }
+  header { background:var(--accent); color:#fff; padding:14px 16px; display:flex; align-items:center; gap:10px; min-height:56px; }
+  header h1 { font-size:18px; margin:0; flex:1; }
+  header button.back { background:none; border:0; color:#fff; font-size:20px; padding:0 6px; cursor:pointer; }
+  main { flex:1; overflow-y:auto; padding:12px; }
+  nav { display:flex; border-top:1px solid var(--line); background:#fff; }
+  nav button { flex:1; border:0; background:none; padding:10px 2px 12px; font-size:12px; color:var(--muted); cursor:pointer; }
+  nav button.on { color:var(--accent); font-weight:600; }
+  nav button.add { margin-top:-18px; }
+  nav button.add span { display:inline-block; width:46px; height:46px; line-height:46px; border-radius:50%; background:var(--accent); color:#fff; font-size:26px; box-shadow:0 2px 6px rgba(0,0,0,.2); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px; margin-bottom:12px; }
+  .row { display:flex; justify-content:space-between; align-items:center; padding:10px 0; border-bottom:1px solid var(--line); gap:8px; }
+  .row:last-child { border-bottom:0; }
+  .muted { color:var(--muted); font-size:13px; }
+  .big { font-size:26px; font-weight:700; }
+  .in { color:var(--in); } .out { color:var(--out); }
+  .badge { display:inline-block; font-size:11px; padding:2px 8px; border-radius:99px; background:#eef2f7; color:var(--muted); }
+  .badge.stale { background:#f1e9ff; color:var(--stale); }
+  .badge.warn { background:#fdf3e4; color:var(--warn); }
+  .badge.ok { background:#e8f6ef; color:var(--in); }
+  .bar { height:8px; background:#e6ebf1; border-radius:99px; overflow:hidden; margin-top:6px; }
+  .bar > i { display:block; height:100%; background:var(--accent); }
+  .bar > i.over { background:var(--out); }
+  .btn { display:inline-block; border:0; background:var(--accent); color:#fff; padding:10px 14px; border-radius:10px; font-size:14px; cursor:pointer; }
+  .btn.ghost { background:#fff; color:var(--accent); border:1px solid var(--accent); }
+  .btn.danger { background:var(--out); }
+  .btn.block { display:block; width:100%; text-align:center; margin-top:8px; }
+  .chip { display:inline-block; padding:6px 10px; margin:4px 4px 0 0; border-radius:99px; background:#fff; border:1px solid var(--line); font-size:13px; cursor:pointer; }
+  .chip.on { background:var(--accent); color:#fff; border-color:var(--accent); }
+  input, select { width:100%; padding:10px; border:1px solid var(--line); border-radius:8px; font-size:15px; margin:4px 0 10px; background:#fff; }
+  label { font-size:13px; color:var(--muted); }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .tile { background:#fff; border:1px solid var(--line); border-radius:12px; padding:14px; text-align:left; cursor:pointer; width:100%; }
+  .tile b { display:block; margin-bottom:4px; }
+  .section-title { font-size:13px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; margin:14px 0 6px; }
+  .empty { text-align:center; color:var(--muted); padding:30px 10px; }
+  .toast { position:fixed; bottom:90px; left:50%; transform:translateX(-50%); background:#1d2330; color:#fff; padding:10px 14px; border-radius:10px; font-size:14px; opacity:0; transition:opacity .2s; pointer-events:none; }
+  .toast.show { opacity:1; }
+  .bell { position:relative; background:none; border:0; color:#fff; padding:4px; cursor:pointer; }
+  .bell .dot { position:absolute; top:-2px; right:-4px; background:#fde68a; color:#7c2d12; border-radius:99px; font-size:10px; font-weight:700; padding:0 5px; line-height:15px; }
+  .phone { position: relative; }
+  .lock { position:absolute; inset:0; z-index:50; background:var(--accent); color:#fff; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px; padding:24px; text-align:center; }
+  .lock[hidden] { display:none; }
+  .lock .muted-l { opacity:.85; font-size:14px; }
+  .fp { width:104px; height:104px; border-radius:50%; border:2px solid #fff; background:rgba(255,255,255,.12); cursor:pointer; display:flex; align-items:center; justify-content:center; margin:8px 0; }
+  .fp.scan { animation: pulse .9s ease-in-out infinite; }
+  @keyframes pulse { 0%,100% { box-shadow:0 0 0 0 rgba(255,255,255,.5); } 50% { box-shadow:0 0 0 16px rgba(255,255,255,0); } }
+  .pin-row { display:flex; gap:8px; width:100%; max-width:260px; }
+  .pin-row input { margin:0; }
+  textarea { width:100%; padding:10px; border:1px solid var(--line); border-radius:8px; font:inherit; font-size:15px; margin:4px 0 10px; background:#fff; resize:vertical; }
+</style>
+</head>
+<body>
+<div class="phone">
+  <div id="lock" class="lock">
+    <div style="font-size:22px;font-weight:700">Ledger</div>
+    <div class="muted-l">Locked</div>
+    <button id="fp" class="fp" aria-label="Unlock with fingerprint" onclick="fingerUnlock()"><svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round"><path d="M12 11a4 4 0 0 0-4 4v1"/><path d="M8 6.5A7 7 0 0 1 19 12v3"/><path d="M5 12a7 7 0 0 1 1-3.6"/><path d="M12 7a5 5 0 0 0-5 5v2a9 9 0 0 0 1 4"/><path d="M16 15a9 9 0 0 1-.5 3"/><path d="M12 11v2a12 12 0 0 1-1 5"/></svg></button>
+    <div id="lockmsg" class="muted-l">Touch the sensor</div>
+    <div class="pin-row"><input id="pin" type="password" inputmode="numeric" maxlength="4" placeholder="PIN"><button class="btn ghost" onclick="pinUnlock()">Use PIN</button></div>
+    <div class="muted-l" style="font-size:12px">Demo: tap the fingerprint. PIN is 1234.</div>
+  </div>
+  <header>
+    <button class="back" id="back" hidden>&#8249;</button>
+    <h1 id="title">Home</h1>
+    <button class="bell" id="bell" aria-label="Alerts" onclick="go('reminders')"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span class="dot">3</span></button>
+  </header>
+  <main id="view"></main>
+  <nav id="tabs">
+    <button data-tab="home">Home</button>
+    <button data-tab="accounts">Accounts</button>
+    <button data-tab="add" class="add"><span>+</span></button>
+    <button data-tab="reports">Reports</button>
+    <button data-tab="more">More</button>
+  </nav>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+// ---------- helpers ----------
+const fmt = (paise) => {
+  const neg = paise < 0; const v = Math.abs(paise) / 100;
+  const [i, d] = v.toFixed(2).split(".");
+  let s = i; if (s.length > 3) { const last3 = s.slice(-3); let rest = s.slice(0, -3); rest = rest.replace(/\B(?=(\d{2})+(?!\d))/g, ","); s = rest + "," + last3; }
+  return (neg ? "-" : "") + "₹" + s + "." + d;
+};
+const toast = (msg) => { const t = document.getElementById("toast"); t.textContent = msg; t.classList.add("show"); setTimeout(() => t.classList.remove("show"), 1600); };
+
+// ---------- sample data (paise) ----------
+const DATA = {
+  accounts: [
+    { id: "a1", name: "Savings - Bank A", type: "BANK_SAVINGS", last4: "1234", fullNo: "123400981234", ifsc: "BANK0001234", rate: 3.5, balance: 14250000, entries: [
+      { d: "01-12", t: "Salary", amt: 9500000 }, { d: "28-11", t: "Rent", amt: -2200000 }, { d: "25-11", t: "Groceries", amt: -485000 }, { d: "20-11", t: "Interest received", amt: 87260 } ] },
+    { id: "a2", name: "Cash", type: "CASH", last4: "", balance: 185000, entries: [ { d: "30-11", t: "Fuel", amt: -60000 }, { d: "29-11", t: "Tea", amt: -12000 } ] },
+    { id: "a3", name: "Credit card - Card B", type: "CREDIT_CARD", last4: "9087", balance: -1800000, limit: 10000000, entries: [ { d: "26-11", t: "Electronics", amt: -1500000 }, { d: "15-11", t: "Refund", amt: 200000 } ] },
+    { id: "a4", name: "Trading cash", type: "DEMAT_CASH", last4: "5521", balance: 320000, entries: [ { d: "27-11", t: "Deposit", amt: 500000 } ] },
+  ],
+  categories: ["Groceries","Dining","Rent","Utilities","Fuel","Travel","Health","Insurance","Education","Entertainment","Salary","Interest received","Rental income","Other income","EMI and loans","Property tax","Society maintenance","Gifts","Other"],
+  budgets: [ { name: "Groceries", limit: 1000000, spent: 785000 }, { name: "Dining", limit: 400000, spent: 462000 }, { name: "Fuel", limit: 300000, spent: 185000 } ],
+  inventory: [
+    { kind: "Gold ornament", name: "Gold chain", detail: "10.000 g, 916", value: 6412000, cost: 6000000, status: "Available", loc: "Bank locker 12", stale: false },
+    { kind: "Silver coins", name: "Silver coins (2)", detail: "20.000 g, 999", value: 179820, cost: 150000, status: "Pledged", loc: "Home safe", stale: true },
+    { kind: "House", name: "House - Plot 14", detail: "Built-up 1,800 sqft", value: 65000000, cost: 52000000, status: "Available", loc: "-", stale: false, loan: 3000000 },
+    { kind: "Land", name: "Agri land - Village X", detail: "2 acre", value: 12000000, cost: 9000000, status: "Available", loc: "-", stale: true },
+  ],
+  borrowers: [ { name: "Ravi (friend)", direction: "Lent", principal: 5000000, outstanding: 3500000, due: "15-12" }, { name: "Finance Co. C", direction: "Borrowed", principal: 3000000, outstanding: 2400000, due: "05-01" } ],
+  pledges: [ { lender: "Finance Co. C", items: "Gold chain (10 g)", principal: 2500000, due: "20-12", ltv: 39.0, status: "Active" } ],
+  obligations: [ { title: "Property tax - Plot 14", amount: 350000, due: "10-12", cat: "Property tax" }, { title: "Society maintenance", amount: 280000, due: "05-12", cat: "Society maintenance" }, { title: "Vehicle insurance", amount: 1250000, due: "18-12", cat: "Insurance" } ],
+  reminders: [ { kind: "Card due", text: "Card B statement due 20-12", when: "Overdue in 19 days", group: "Next 7 days" }, { kind: "Valuation", text: "Agri land not valued since Aug", when: "Stale", group: "Overdue" }, { kind: "Obligation", text: "Property tax due 10-12", when: "In 9 days", group: "Next 7 days" } ],
+  chits: [ { name: "Chit group D", monthly: 500000, paid: 10, total: 25, prize: 0 } ],
+  pf: [ { kind: "PPF", balance: 9800000, maturity: "2034-03-31" }, { kind: "EPF", balance: 4200000, maturity: "-" } ],
+  trades: [ { sym: "Stock A", qty: 10, cost: 100000, value: 118000, kind: "Delivery" } ],
+  businessTransfers: [ { to: "My service business", date: "01-11", amt: 5000000 }, { to: "My service business", date: "15-10", amt: 2500000 } ],
+  audit: [ { at: "01-12 10:15", action: "CREATE", what: "Transaction: Salary" }, { at: "30-11 18:02", action: "ARCHIVE", what: "Account: Old wallet (reason: closed)" }, { at: "28-11 09:40", action: "ATTACH", what: "Bill image to Rent" } ],
+};
+
+const netWorth = () => {
+  const cash = DATA.accounts.filter(a => a.type !== "CREDIT_CARD").reduce((s, a) => s + a.balance, 0);
+  const inv = DATA.inventory.reduce((s, i) => s + i.value, 0) + assetTotal() + bizValue();
+  const card = DATA.accounts.filter(a => a.type === "CREDIT_CARD").reduce((s, a) => s + a.balance, 0);
+  const borrowed = DATA.borrowers.filter(b => b.direction === "Borrowed").reduce((s, b) => s + b.outstanding, 0);
+  const lent = DATA.borrowers.filter(b => b.direction === "Lent").reduce((s, b) => s + b.outstanding, 0);
+  const pf = DATA.pf.reduce((s, p) => s + p.balance, 0);
+  const chit = 0; // unknown until a valuation is entered
+  return { total: cash + inv + lent + pf + card - borrowed, inv, cash, lent, borrowed, pf, chit, card };
+};
+
+// ---------- screens ----------
+const screens = {};
+
+screens.home = () => {
+  const nw = netWorth();
+  const monthIn = 9500000 + 87260, monthOut = 2200000 + 485000 + 60000 + 12000 + 1500000;
+  return `
+    <div class="card">
+      <div class="muted">Net worth</div>
+      <div class="big">${fmt(nw.total)}</div>
+      <div class="muted">Stale: 2 items (valuation older than 3 months)</div>
+    </div>
+    <div class="grid">
+      <div class="card"><div class="muted">In this month</div><div class="in" style="font-size:18px;font-weight:600">${fmt(monthIn)}</div></div>
+      <div class="card"><div class="muted">Out this month</div><div class="out" style="font-size:18px;font-weight:600">${fmt(-monthOut)}</div></div>
+    </div>
+    <div class="section-title">Budgets</div>
+    <div class="card">
+      ${DATA.budgets.map(b => { const pct = Math.round(b.spent / b.limit * 100); return `
+        <div class="row" style="display:block"><div style="display:flex;justify-content:space-between"><span>${b.name}</span><span class="muted">${fmt(b.spent)} of ${fmt(b.limit)}</span></div>
+        <div class="bar"><i class="${pct >= 100 ? "over" : ""}" style="width:${Math.min(pct,100)}%"></i></div>${pct>=80?`<span class="badge warn">${pct}% used</span>`:""}</div>`; }).join("")}
+    </div>
+    <div class="section-title">Due soon</div>
+    <div class="card">${DATA.reminders.map(r => `<div class="row"><div><b>${r.text}</b><div class="muted">${r.when}</div></div><span class="badge">${r.kind}</span></div>`).join("")}</div>
+    <div class="section-title">Recent entries</div>
+    <div class="card">${DATA.accounts.flatMap(a => a.entries.map(e => ({...e, acc: a.name}))).slice(0,5).map(e => `
+      <div class="row"><div><b>${e.t}</b><div class="muted">${e.d} · ${e.acc}</div></div><span class="${e.amt<0?"out":"in"}">${fmt(e.amt)}</span></div>`).join("")}</div>`;
+};
+
+screens.accounts = () => `
+  <div class="section-title">Bank</div>
+  ${DATA.accounts.filter(a=>a.type.startsWith("BANK")||a.type==="DEMAT_CASH").map(accRow).join("")}
+  <div class="section-title">Cards</div>
+  ${DATA.accounts.filter(a=>a.type==="CREDIT_CARD").map(accRow).join("")}
+  <div class="section-title">Cash</div>
+  ${DATA.accounts.filter(a=>a.type==="CASH").map(accRow).join("")}
+  <button class="btn block" onclick="go('newAccount')">+ New account</button>`;
+const accRow = (a) => `<div class="card" style="cursor:pointer" onclick="go('account','${a.id}')">
+  <div class="row" style="border:0"><div><b>${a.name}</b><div class="muted">${a.last4 ? "XXXX" + a.last4 : typeLabel(a.type)}</div></div><span class="${a.balance<0?"out":""}">${fmt(a.balance)}</span></div></div>`;
+const typeLabel = (t) => ({BANK_SAVINGS:"Savings",BANK_CURRENT:"Current",CREDIT_CARD:"Credit card",CASH:"Cash",DEMAT_CASH:"Trading cash",WALLET:"Wallet"}[t] || t);
+
+screens.account = (id) => {
+  const a = DATA.accounts.find(x => x.id === id);
+  if (!a) return `<div class="empty">Account not found</div>`;
+  const isBank = a.type.startsWith("BANK");
+  return `
+    <div class="card">
+      <div class="muted">${typeLabel(a.type)}</div>
+      <div class="big ${a.balance<0?"out":""}">${fmt(a.balance)}</div>
+      ${isBank ? `<div class="row" style="border:0;padding:6px 0 0"><span class="muted">Account no.</span><span id="accno">XXXX${a.last4}</span></div>
+        <div class="row" style="border:0;padding:4px 0 0"><span class="muted">IFSC</span><span>${a.ifsc}</span></div>
+        <div class="row" style="border:0;padding:4px 0 0"><span class="muted">Interest</span><span>${a.rate}% a year</span></div>
+        <button class="btn ghost block" onclick="revealNo('${a.id}')">Show full number (unlock)</button>` : ""}
+      ${a.limit ? `<div class="muted" style="margin-top:8px">Limit ${fmt(a.limit)} · Available ${fmt(a.limit + a.balance)} · Used ${Math.round(-a.balance/a.limit*100)}%</div>` : ""}
+    </div>
+    <div class="section-title">Entries in this account</div>
+    <div class="card">${a.entries.length ? a.entries.map(e => `<div class="row"><div><b>${e.t}</b><div class="muted">${e.d}</div></div><span class="${e.amt<0?"out":"in"}">${fmt(e.amt)}</span></div>`).join("") : `<div class="empty">No entries yet</div>`}</div>
+    <div class="grid">
+      <button class="btn" onclick="go('add')">Add entry</button>
+      <button class="btn ghost" onclick="toast('Archive asks for a reason')">Archive</button>
+    </div>`;
+};
+window.revealNo = (id) => { const a = DATA.accounts.find(x => x.id === id); document.getElementById("accno").textContent = a.fullNo; toast("Shown after unlock (demo)"); };
+
+const F = {
+  amt: (l = "Amount (₹)") => `<label>${l}</label><input type="number" inputmode="decimal" placeholder="0.00">`,
+  date: (l = "Date") => `<label>${l}</label><input type="date" value="2026-12-01">`,
+  txt: (l, p = "") => `<label>${l}</label><input placeholder="${p}">`,
+  sel: (l, o) => `<label>${l}</label><select>${o.map(x => `<option>${x}</option>`).join("")}</select>`,
+  accSel: (l = "Account") => F.sel(l, DATA.accounts.map(a => a.name)),
+  itemSel: (l = "Item") => F.sel(l, DATA.inventory.map(i => i.name)),
+  bill: () => `<label>Bill or document photo</label><button class="btn ghost block" onclick="toast('Photo picker (demo)')">Attach image</button>`,
+  note: (t) => `<div class="muted" style="margin:4px 0 10px">${t}</div>`,
+};
+const EXP = ["Groceries","Dining","Rent","Utilities","Fuel","Travel","Health","Insurance","Education","Entertainment","Property tax","Society maintenance","Gifts","Other"];
+const INC = ["Salary","Interest received","Rental income","Other income"];
+const FORMS = {
+  expense: { title: "New expense", fields: () => `
+    ${F.amt()}${F.date()}${F.sel("Category", EXP)}${F.accSel("Paid from")}
+    ${F.txt("Payee or note", "e.g. Big Bazaar")}
+    ${F.sel("Repeat", ["Does not repeat","Monthly","Yearly"])}
+    <button class="btn ghost block" onclick="toast('Split across categories (demo)')">Split across categories</button>
+    ${F.bill()}` },
+  income: { title: "New income", fields: () => `
+    ${F.amt()}${F.date()}${F.sel("Category", INC)}${F.accSel("Received in")}
+    ${F.txt("Source or note", "e.g. Employer name")}${F.bill()}` },
+  transfer: { title: "New transfer", fields: () => `
+    ${F.accSel("From")}${F.accSel("To")}${F.amt()}${F.date()}
+    ${F.amt("Bank charge (optional)")}
+    ${F.note("A transfer changes two accounts and nets to zero in totals.")}
+    ${F.txt("Note", "Optional")}` },
+  loan: { title: "Loan given or taken", fields: () => `
+    ${F.sel("Direction", ["Lent (I gave the loan)","Borrowed (I took the loan)"])}
+    ${F.sel("Borrower or lender", DATA.borrowers.map(b => b.name).concat(["+ New person"]))}
+    ${F.amt("Principal (₹)")}
+    ${F.txt("Interest rate (% a year)", "e.g. 12")}
+    ${F.sel("Interest type", ["Simple","Compound (monthly)","Compound (quarterly)","Reducing EMI"])}
+    ${F.txt("Tenure (months)", "e.g. 24")}
+    ${F.date("Start date")}${F.date("Due date")}
+    ${F.accSel("Money from or to")}
+    ${F.note("EMI, schedule and overdue penalty are calculated on save.")}
+    ${F.bill()}` },
+  metal: { title: "Gold or silver", fields: () => `
+    ${F.sel("Metal", ["Gold","Silver"])}
+    ${F.txt("Item name", "e.g. Gold chain")}
+    ${F.txt("Weight (grams)", "e.g. 10.000")}
+    ${F.sel("Purity", ["24K / 999","22K / 916","18K / 750","Silver 999","Silver 925"])}
+    ${F.amt("Making charges (₹)")}
+    ${F.amt("Purchase price (₹)")}
+    ${F.date("Purchase date")}${F.accSel("Paid from")}
+    ${F.txt("Where it is kept", "e.g. Bank locker 12")}
+    ${F.note("Value = weight × purity × today's pure-metal rate you enter.")}
+    ${F.bill()}` },
+  property: { title: "Land or house", fields: () => `
+    ${F.sel("Type", ["Land","House","Flat"])}
+    ${F.txt("Name or place", "e.g. Plot 14")}
+    ${F.txt("Area", "e.g. 1800")}
+    ${F.sel("Area unit", ["sq ft","acre","cent","ground","sq m"])}
+    ${F.amt("Purchase cost (₹)")}${F.date("Purchase date")}
+    ${F.txt("Address", "Optional")}
+    ${F.sel("Home loan linked", ["None"].concat(DATA.borrowers.map(b => b.name)))}
+    ${F.note("Real estate never gets an automatic value. You enter one.")}
+    ${F.bill()}` },
+  pledge: { title: "New pledge", fields: () => `
+    ${F.sel("Lender", DATA.borrowers.map(b => b.name))}
+    ${F.sel("Item pledged", DATA.inventory.filter(i => i.status !== "Pledged").map(i => i.name))}
+    ${F.amt("Loan amount (₹)")}
+    ${F.txt("Interest rate (% a year)", "e.g. 18")}
+    ${F.date("Start date")}${F.date("Due date")}
+    ${F.note("Warning shows when loan is above 75% of the item's value.")}` },
+  trade: { title: "Record trade", fields: () => `
+    ${F.txt("Symbol", "e.g. Stock A")}
+    ${F.sel("Side", ["Buy","Sell"])}
+    ${F.sel("Trade kind", ["Delivery","Intraday","F&O"])}
+    ${F.txt("Quantity", "e.g. 10")}
+    ${F.amt("Price per unit (₹)")}${F.date("Trade date")}
+    ${F.amt("Brokerage (₹)")}${F.amt("STT (₹)")}${F.amt("GST (₹)")}${F.amt("Other charges (₹)")}
+    ${F.accSel("Cash account")}
+    ${F.note("Net amount and realised gain are calculated on save.")}` },
+  valuation: { title: "Update value", fields: () => `
+    ${F.itemSel("Item")}
+    ${F.amt("New value (₹)")}${F.date("Valuation date")}
+    ${F.txt("Source", "e.g. Jeweller quote, registrar rate, own estimate")}` },
+  deposit: { title: "Chit, PF or deposit", fields: () => `
+    ${F.sel("Type", ["Chit installment","PF contribution","PPF deposit","FD (new)","RD (monthly)"])}
+    ${F.txt("Name", "e.g. Chit group D")}
+    ${F.amt("Amount (₹)")}${F.date()}
+    ${F.txt("Interest rate (% a year)", "Leave blank for chit")}
+    ${F.sel("Compounding", ["Quarterly","Monthly","Yearly"])}
+    ${F.txt("Tenure (months)", "e.g. 12")}
+    ${F.accSel("Paid from")}` },
+};
+const ADD_TILES = [
+  ["expense","Expense"],["income","Income"],["transfer","Transfer"],["loan","Loan given or taken"],
+  ["metal","Gold or silver"],["property","Land or house"],["pledge","Pledge"],["trade","Trade"],
+  ["valuation","Valuation"],["deposit","Chit, PF or deposit"],
+];
+screens.add = () => `
+  <div class="section-title">What do you want to add?</div>
+  <div class="grid">
+    ${ADD_TILES.map(([k, t]) => `<button class="tile" onclick="go('form','${k}')"><b>${t}</b><span class="muted">Tap to fill</span></button>`).join("")}
+  </div>`;
+screens.form = (key) => {
+  const f = FORMS[key]; if (!f) return `<div class="empty">Unknown form</div>`;
+  return `<div class="card">${f.fields()}
+    <button class="btn block" onclick="save('${key}')">Save</button>
+    <button class="btn ghost block" onclick="document.getElementById('back').click()">Cancel</button></div>`;
+};
+window.save = (key) => { toast(FORMS[key].title + " saved (demo only)"); stack = [{ name: "home" }]; render(); };
+
+screens.reports = () => {
+  const list = ["Cash flow (monthly)", "Cash flow (financial year)", "Net worth statement", "Budget vs actual", "Category breakdown", "Investments", "Borrowers and loans", "Pledge register", "Inventory and real estate", "Comprehensive income", "Business transfers", "Capital gains summary"];
+  return `<div class="card">${list.map(r => `<div class="row" style="cursor:pointer" onclick="go('report','${encodeURIComponent(r)}')"><b>${r}</b><span class="muted">›</span></div>`).join("")}</div>`;
+};
+screens.report = (name) => {
+  name = decodeURIComponent(name);
+  if (name.startsWith("Net worth")) { const nw = netWorth(); return `
+    <div class="card"><div class="muted">As of 01-12-2026 · INR · sources: accounts, valuations, metal rates</div>
+      <div class="row"><span>Cash & bank</span><span>${fmt(nw.cash)}</span></div>
+      <div class="row"><span>Inventory, real estate and business</span><span>${fmt(nw.inv)}</span></div>
+      <div class="row"><span>PF</span><span>${fmt(nw.pf)}</span></div>
+      <div class="row"><span>Lent (principal)</span><span>${fmt(nw.lent)}</span></div>
+      <div class="row"><span>Card & borrowed (-)</span><span class="out">${fmt(nw.card - nw.borrowed)}</span></div>
+      <div class="row"><b>Net worth</b><b>${fmt(nw.total)}</b></div>
+      <div class="row"><span class="muted">Chit funds</span><span class="badge stale">no valuation</span></div>
+    </div>`; }
+  if (name.startsWith("Comprehensive")) return `<div class="card">
+      ${DATA.inventory.filter(i=>i.kind!=="Silver coins").map(i => { const ci = i.value - i.cost - (i.loan?0:0); return `<div class="row"><div><b>${i.name}</b><div class="muted">Cost ${fmt(i.cost)} · Now ${fmt(i.value)}</div></div><span class="${ci>=0?"in":"out"}">${fmt(ci)}</span></div>`; }).join("")}
+      <div class="muted" style="margin-top:8px">Includes unrealised change. Rent and sales go in cash only.</div></div>`;
+  return `<div class="card"><div class="empty">${name}<br><span class="muted">Sample report. Shows real data once entries exist.</span></div></div>`;
+};
+
+screens.more = () => {
+  const items = [["Assets","assets"],["Inventory and real estate","inventory"],["Borrowers and loans","borrowers"],["Pledges","pledges"],["Budgets","budgets"],["Categories","categories"],["Obligations (due dates)","obligations"],["Chit funds","chits"],["PF (EPF, PPF, VPF)","pf"],["Trading","trading"],["Business transfers","biz"],["Reminders","reminders"],["Backup and restore","backup"],["Settings","settings"],["Audit log","audit"]];
+  return `<div class="card">${items.map(([t,k]) => `<div class="row" style="cursor:pointer" onclick="go('${k}')"><span>${t}</span><span class="muted">›</span></div>`).join("")}</div>`;
+};
+
+screens.assets = () => `<div class="card">
+  <div class="row"><div><b>Vehicle - Car</b><div class="muted">Bought 2024 · value updated 15-Sep</div></div><span>${fmt(95000000)}</span></div>
+  <div class="row"><div><b>FD - Bank A</b><div class="muted">7.0%, quarterly · matures 10-03-2027</div></div><span>${fmt(20000000)}</span></div>
+  <div class="row"><div><b>Insurance policy</b><div class="muted">Premium ${fmt(1250000)} a year</div></div><span>${fmt(3000000)}</span></div>
+  <div class="row"><div><b>Chit group D</b><div class="muted">10 of 25 paid · valuation needed</div></div><span class="badge stale">no value</span></div>
+  </div><button class="btn block" onclick="toast('Add asset (demo)')">+ Add asset</button>`;
+
+screens.inventory = () => `
+  <div class="card"><div class="muted">Total</div><div class="big">${fmt(DATA.inventory.reduce((s,i)=>s+i.value,0))}</div>
+  <div class="muted">Gold 10 g + silver + house + land · stale items marked</div></div>
+  ${DATA.inventory.map(i => `<div class="card" style="cursor:pointer" onclick="go('item','${encodeURIComponent(i.name)}')">
+    <div class="row" style="border:0"><div><b>${i.name}</b><div class="muted">${i.kind} · ${i.detail}</div></div><div style="text-align:right"><b>${fmt(i.value)}</b><div>${i.stale?'<span class="badge stale">stale</span>':'<span class="badge ok">current</span>'}</div></div></div>
+    <div class="muted">${i.status === "Pledged" ? '<span class="badge warn">pledged</span> ' : ''}${i.loc}</div></div>`).join("")}
+  <div class="grid"><button class="btn" onclick="toast('Add gold/silver (demo)')">+ Gold / silver</button><button class="btn" onclick="toast('Add land/house (demo)')">+ Land / house</button></div>
+  <div class="section-title">Metal rates (per gram, pure)</div>
+  <div class="card"><div class="row"><span>Gold 24K</span><span>₹7,000.00 <span class="badge ok">02-12</span></span></div><div class="row"><span>Silver 999</span><span>₹90.00 <span class="badge stale">Sep</span></span></div></div>`;
+
+screens.item = (name) => {
+  name = decodeURIComponent(name);
+  const i = DATA.inventory.find(x => x.name === name); if (!i) return `<div class="empty">Not found</div>`;
+  const ci = i.value - i.cost;
+  return `<div class="card"><div class="muted">${i.kind} · ${i.detail} · ${i.loc}</div>
+    <div class="row"><span>Cost (incl. charges)</span><span>${fmt(i.cost)}</span></div>
+    <div class="row"><span>Value now</span><span>${fmt(i.value)}</span></div>
+    <div class="row"><span>Unrealised change</span><span class="${ci>=0?"in":"out"}">${fmt(ci)}</span></div>
+    ${i.loan ? `<div class="row"><span>Home loan outstanding</span><span>${fmt(i.loan)}</span></div><div class="row"><span>Loan to value</span><span>${(i.loan/i.value*100).toFixed(2)}%</span></div>` : ""}
+    </div>
+    <div class="section-title">Income and expenses</div>
+    <div class="card">${i.loan ? `<div class="row"><span>Rent received (year)</span><span class="in">${fmt(300000000)}</span></div><div class="row"><span>Property tax & maintenance</span><span class="out">${fmt(-4000000)}</span></div>` : `<div class="empty">No income recorded</div>`}</div>
+    <div class="section-title">Documents</div><div class="card"><div class="row"><span>Bill / title deed</span><span class="muted">attached</span></div></div>
+    <div class="grid"><button class="btn" onclick="toast('Valuation saved (demo)')">Update value</button><button class="btn ghost" onclick="toast('Sale recorded (demo)')">Record sale</button></div>`;
+};
+
+screens.borrowers = () => `${DATA.borrowers.map(b => `<div class="card"><div class="row" style="border:0"><div><b>${b.name}</b><div class="muted">${b.direction} · due ${b.due}</div></div><div style="text-align:right"><b class="${b.direction==='Lent'?'in':'out'}">${fmt(b.outstanding)}</b><div class="muted">of ${fmt(b.principal)}</div></div></div></div>`).join("")}
+  <button class="btn block" onclick="toast('New borrower (demo)')">+ New borrower</button>
+  <div class="muted" style="margin-top:10px">Phone numbers are masked in lists. Attach IOUs to each loan.</div>`;
+
+screens.pledges = () => `${DATA.pledges.map(p => `<div class="card"><div class="row" style="border:0"><div><b>${p.lender}</b><div class="muted">${p.items}</div></div><b>${fmt(p.principal)}</b></div>
+  <div class="row"><span class="muted">Due ${p.due}</span><span class="badge ${p.ltv>75?'warn':'ok'}">LTV ${p.ltv}%</span></div></div>`).join("")}
+  <button class="btn block" onclick="toast('New pledge (demo)')">+ New pledge</button>`;
+
+screens.budgets = () => `<div class="card">${DATA.budgets.map(b => { const pct = Math.round(b.spent/b.limit*100); return `<div class="row" style="display:block"><div style="display:flex;justify-content:space-between"><span>${b.name}</span><span class="muted">${pct}%</span></div><div class="bar"><i class="${pct>=100?'over':''}" style="width:${Math.min(pct,100)}%"></i></div><div class="muted">${fmt(b.spent)} of ${fmt(b.limit)}</div></div>`; }).join("")}</div>
+  <button class="btn block" onclick="toast('Set budget (demo)')">+ Set budget</button>`;
+
+screens.categories = () => `<div class="card">${DATA.categories.map(c => `<div class="row"><span>${c}</span><span class="muted">›</span></div>`).join("")}</div>
+  <div class="muted">Built-in categories can be renamed and archived. A category with entries can't be deleted.</div>
+  <button class="btn block" onclick="toast('Custom category (premium, demo)')">+ Custom category</button>`;
+
+screens.obligations = () => `<div class="card">${DATA.obligations.map(o => `<div class="row"><div><b>${o.title}</b><div class="muted">${o.cat} · due ${o.due}</div></div><div style="text-align:right">${fmt(o.amount)}<div><button class="btn ghost" style="padding:4px 8px;font-size:12px" onclick="toast('Marked paid (demo)')">Paid</button></div></div></div>`).join("")}</div>
+  <div class="muted">Skip needs a reason. Paying creates the next due date.</div>`;
+
+screens.chits = () => `${DATA.chits.map(c => `<div class="card"><b>${c.name}</b><div class="muted">${fmt(c.monthly)} a month · ${c.paid} of ${c.total} paid</div><div class="bar"><i style="width:${c.paid/c.total*100}%"></i></div><div class="muted" style="margin-top:6px">Net outlay ${fmt(c.monthly*c.paid)}. Value needs a manual valuation.</div></div>`).join("")}`;
+
+screens.pf = () => `${DATA.pf.map(p => `<div class="card"><div class="row" style="border:0"><div><b>${p.kind}</b><div class="muted">${p.maturity==='-'?'Balance from contributions and interest':'Maturity '+p.maturity}</div></div><b>${fmt(p.balance)}</b></div></div>`).join("")}
+  <button class="btn block" onclick="toast('Add contribution (demo)')">+ Contribution / interest</button>`;
+
+screens.trading = () => `<div class="card">${DATA.trades.map(t => `<div class="row"><div><b>${t.sym}</b><div class="muted">${t.qty} shares · ${t.kind}</div></div><div style="text-align:right">${fmt(t.value)}<div class="in">+${fmt(t.value-t.cost)}</div></div></div>`).join("")}
+  <div class="muted" style="margin-top:8px">Charges (brokerage, STT, GST) are listed per trade.</div></div>
+  <button class="btn block" onclick="toast('New trade (demo)')">+ Record trade</button>`;
+
+screens.biz = () => `<div class="card"><div class="muted">Total sent to business</div><div class="big">${fmt(DATA.businessTransfers.reduce((s,t)=>s+t.amt,0))}</div></div>
+  ${DATA.businessTransfers.map(t => `<div class="card"><div class="row" style="border:0"><div><b>${t.to}</b><div class="muted">${t.date}</div></div><b>${fmt(t.amt)}</b></div></div>`).join("")}
+  <button class="btn block" onclick="toast('Transfer to business (demo)')">+ Transfer to business</button>`;
+
+screens.reminders = () => {
+  const groups = ["Overdue","Today","Next 7 days","Later"];
+  return groups.map(g => { const r = DATA.reminders.filter(x => x.group === g); if (!r.length) return ""; return `<div class="section-title">${g}</div><div class="card">${r.map(x=>`<div class="row"><div><b>${x.text}</b><div class="muted">${x.when}</div></div><span class="badge">${x.kind}</span></div>`).join("")}</div>`; }).join("") || `<div class="empty">No reminders</div>`;
+};
+
+screens.backup = () => `<div class="card"><div class="row"><div><b>Create encrypted backup</b><div class="muted">Database and attachments, password-protected</div></div><button class="btn" onclick="toast('Backup created (demo)')">Create</button></div>
+  <div class="row"><div><b>Restore backup</b><div class="muted">Shows what will be replaced first</div></div><button class="btn ghost" onclick="toast('Restore (demo)')">Restore</button></div>
+  <div class="row"><div><b>Export CSV</b><div class="muted">All tables</div></div><button class="btn ghost" onclick="toast('CSV exported (demo)')">Export</button></div></div>`;
+
+screens.settings = () => `<div class="card">
+  <div class="row"><span>Base currency</span><span>INR</span></div>
+  <div class="row"><span>Financial year starts</span><span>April</span></div>
+  <div class="row"><span>Number format</span><span>Indian (lakh, crore)</span></div>
+  <div class="row"><span>App lock</span><span>Fingerprint, PIN backup</span></div>
+  <div class="row"><span>Auto-lock after</span><span>5 minutes</span></div>
+  <div class="row"><span>Valuation update every</span><span>3 months</span></div>
+  <div class="row"><span>Reminder lead time</span><span>7 days</span></div>
+  <div class="row"><span>Pledge LTV warning</span><span>75%</span></div>
+  <div class="row"><span>Screen capture block</span><span>On</span></div>
+  </div><div class="muted">Settings are placeholders in this demo.</div>`;
+
+screens.audit = () => `<div class="card">${DATA.audit.map(a => `<div class="row"><div><b>${a.action}</b><div class="muted">${a.what}</div></div><span class="muted">${a.at}</span></div>`).join("")}</div>
+  <div class="muted">Every change is logged. Records are archived or reversed, never deleted.</div>`;
+
+screens.newAccount = () => `<div class="card">
+  <label>Account name</label><input placeholder="e.g. Savings - Bank A">
+  <label>Type</label><select><option>Savings</option><option>Current</option><option>Credit card</option><option>Cash</option><option>Wallet</option><option>Trading cash</option><option>Foreign currency</option></select>
+  <label>Account number (optional)</label><input placeholder="Stored encrypted">
+  <label>IFSC (optional)</label><input placeholder="e.g. BANK0001234">
+  <label>Interest rate (optional)</label><input placeholder="3.5%">
+  <button class="btn block" onclick="toast('Account created (demo)'); go('accounts')">Save</button>
+  <button class="btn ghost block" onclick="history.back()">Cancel</button></div>`;
+
+// ---------- assets by category (per-type inputs, deductions, net totals) ----------
+const ASOF = "2026-12-01";
+const daysBetween = (a, b) => Math.max(0, Math.floor((new Date(b) - new Date(a)) / 86400000));
+const monthsBetween = (a, b) => { const d1 = new Date(a), d2 = new Date(b); return Math.max(0, (d2.getFullYear() - d1.getFullYear()) * 12 + (d2.getMonth() - d1.getMonth())); };
+const tdsOf = (x, pct) => Math.round(x * (pct || 0) / 100);
+
+DATA.assets = [
+  { id: "v1", type: "vehicle", name: "Car - Swift", kind: "Car", price: 95000000, start: "2024-01-15", rate: 15, marketValue: null },
+  { id: "f1", type: "fd", name: "FD - Bank A", principal: 20000000, rate: 7, comp: "Quarterly", start: "2025-03-10", maturity: "2027-03-10", tds: 10 },
+  { id: "r1", type: "rd", name: "RD - Post office", monthly: 1000000, rate: 6.5, start: "2025-10-05", months: 24, tds: 10 },
+  { id: "i1", type: "insurance", name: "Life policy - LIC", premiums: 25000000, surrender: 18000000, charge: 5 },
+  { id: "c1", type: "chit", name: "Chit group D", monthly: 5000000, paid: 10, total: 25, prize: 0, valuation: null },
+  { id: "o1", type: "other", name: "Office laptop", value: 4500000, valueDate: "2026-09-01", source: "Own estimate" },
+];
+
+const ASSET_TYPES = {
+  vehicle: {
+    label: "Vehicle",
+    fields: () => [F.txt("Name", "e.g. Car - Swift"), F.sel("Kind", ["Car","Bike","Scooter","Other"]), F.amt("Purchase price (₹)"), F.date("Purchase date"), F.txt("Depreciation (% a year)", "e.g. 15"), F.amt("Market value now (optional, overrides)")].join(""),
+    calc(a) {
+      let v = a.price; const yrs = Math.floor(daysBetween(a.start, ASOF) / 365);
+      for (let i = 0; i < yrs; i++) v = Math.round(v * (100 - a.rate) / 100);
+      const value = a.marketValue ?? v; const ded = a.price - v;
+      return { value, ded, dedLabel: "Depreciation", rows: [["Purchase price", a.price, ""], ["Depreciation (reducing balance)", -ded, "minus"], ["Value now", value, "total"]] };
+    },
+  },
+  fd: {
+    label: "Fixed deposit",
+    fields: () => [F.txt("Bank or name", "e.g. Bank A"), F.amt("Principal (₹)"), F.txt("Interest rate (% a year)", "e.g. 7"), F.sel("Compounding", ["Quarterly","Monthly","Yearly"]), F.date("Start date"), F.date("Maturity date"), F.txt("TDS % on interest", "10")].join(""),
+    calc(a) {
+      const t = daysBetween(a.start, ASOF) / 365; const n = { Quarterly: 4, Monthly: 12, Yearly: 1 }[a.comp] || 4;
+      const interest = Math.round(a.principal * (Math.pow(1 + a.rate / 100 / n, n * t) - 1));
+      const tds = tdsOf(interest, a.tds); const value = a.principal + interest - tds;
+      return { value, ded: tds, dedLabel: "TDS on interest", rows: [["Principal", a.principal, ""], ["Interest earned so far", interest, ""], ["TDS (deduction)", -tds, "minus"], ["Value now", value, "total"]] };
+    },
+  },
+  rd: {
+    label: "Recurring deposit",
+    fields: () => [F.txt("Name", "e.g. RD - Post office"), F.amt("Monthly deposit (₹)"), F.txt("Interest rate (% a year)", "e.g. 6.5"), F.date("Start date"), F.txt("Tenure (months)", "e.g. 24"), F.txt("TDS % on interest", "10")].join(""),
+    calc(a) {
+      const m = Math.min(monthsBetween(a.start, ASOF), a.months);
+      const deposited = a.monthly * m;
+      const interest = Math.round(a.monthly * (a.rate / 100 / 12) * m * (m + 1) / 2);
+      const tds = tdsOf(interest, a.tds); const value = deposited + interest - tds;
+      return { value, ded: tds, dedLabel: "TDS on interest", rows: [["Deposited (" + m + " of " + a.months + " months)", deposited, ""], ["Interest earned so far", interest, ""], ["TDS (deduction)", -tds, "minus"], ["Value now", value, "total"]] };
+    },
+  },
+  ppf: {
+    label: "PPF or NPS",
+    fields: () => [F.txt("Name", "e.g. PPF extra"), F.amt("Contributions so far (₹)"), F.amt("Interest credited (₹)"), F.amt("Withdrawals (₹)"), F.amt("Tax on withdrawal (₹)")].join(""),
+    calc(a) {
+      const value = a.contributions + a.interest - a.withdrawals - a.tax;
+      return { value, ded: a.withdrawals + a.tax, dedLabel: "Withdrawals and tax", rows: [["Contributions", a.contributions, ""], ["Interest credited", a.interest, ""], ["Withdrawals", -a.withdrawals, "minus"], ["Tax on withdrawal", -a.tax, "minus"], ["Value now", value, "total"]] };
+    },
+  },
+  insurance: {
+    label: "Insurance policy",
+    fields: () => [F.txt("Policy name", "e.g. Life policy - LIC"), F.amt("Premiums paid so far (₹)"), F.amt("Surrender value (₹)"), F.txt("Surrender charge (%)", "e.g. 5")].join(""),
+    calc(a) {
+      const charge = tdsOf(a.surrender, a.charge); const value = a.surrender - charge;
+      return { value, ded: charge, dedLabel: "Surrender charge", rows: [["Premiums paid (info only)", a.premiums, ""], ["Surrender value", a.surrender, ""], ["Surrender charge", -charge, "minus"], ["Value now", value, "total"]] };
+    },
+  },
+  chit: {
+    label: "Chit fund",
+    fields: () => [F.txt("Group name", "e.g. Chit group D"), F.amt("Monthly installment (₹)"), F.txt("Installments paid", "e.g. 10"), F.txt("Total installments", "e.g. 25"), F.amt("Prize received (₹)"), F.amt("Valuation (optional, manual)")].join(""),
+    calc(a) {
+      const paid = a.monthly * a.paid; const net = paid - a.prize; const value = a.valuation ?? null;
+      return { value, ded: net, dedLabel: "Net outlay", rows: [["Paid so far (" + a.paid + " of " + a.total + ")", paid, ""], ["Prize received", a.prize, ""], ["Net outlay", net, "minus"], ["Value (manual only)", value, "total"]] };
+    },
+  },
+  other: {
+    label: "Other",
+    fields: () => [F.txt("Name", "e.g. Office laptop"), F.amt("Value (₹)"), F.date("Value date"), F.txt("Source of value", "e.g. own estimate, dealer quote")].join(""),
+    calc(a) { return { value: a.value, ded: 0, dedLabel: "", rows: [["Value", a.value, "total"]] }; },
+  },
+};
+const ASSET_HINT = { vehicle: "Depreciation", fd: "Interest, TDS", rd: "Monthly deposits, interest", ppf: "Contributions, withdrawals", insurance: "Surrender charge", chit: "Installments, prize", other: "Manual value" };
+
+const calcAsset = (a) => ASSET_TYPES[a.type].calc(a);
+function assetTotal() { return DATA.assets.reduce((s, a) => { const v = calcAsset(a).value; return v == null ? s : s + v; }, 0); }
+const rowsHtml = (rows) => rows.map(([l, v, k]) => `<div class="row"><span>${l}</span><span class="${k === "minus" ? "out" : ""}">${v == null ? '<span class="badge stale">not valued</span>' : fmt(v)}</span></div>`).join("");
+
+screens.assets = () => {
+  const groups = Object.keys(ASSET_TYPES).map(k => ({ k, items: DATA.assets.filter(a => a.type === k) })).filter(g => g.items.length);
+  return `<div class="card"><div class="muted">Net total, all assets</div><div class="big">${fmt(assetTotal())}</div>
+    <div class="muted">Chit funds without a valuation are not counted.</div></div>
+    ${groups.map(g => {
+      const list = g.items.map(a => ({ a, c: calcAsset(a) }));
+      const sub = list.reduce((s, x) => x.c.value == null ? s : s + x.c.value, 0);
+      return `<div class="section-title">${ASSET_TYPES[g.k].label} · net ${fmt(sub)}</div>
+      <div class="card">${list.map(({ a, c }) => `<div class="row" style="cursor:pointer" onclick="go('asset','${a.id}')"><div><b>${a.name}</b><div class="muted">${c.dedLabel ? c.dedLabel + ': ' + fmt(c.ded) : ''}</div></div><b>${c.value == null ? '<span class="badge stale">not valued</span>' : fmt(c.value)}</b></div>`).join("")}</div>`;
+    }).join("")}
+    <button class="btn block" onclick="go('assetPick')">+ Add asset</button>`;
+};
+screens.assetPick = () => `<div class="section-title">Pick the asset type</div><div class="grid">${Object.entries(ASSET_TYPES).map(([k, t]) => `<button class="tile" onclick="go('assetNew','${k}')"><b>${t.label}</b><span class="muted">${ASSET_HINT[k]}</span></button>`).join("")}</div>`;
+screens.assetNew = (key) => {
+  const t = ASSET_TYPES[key]; if (!t) return `<div class="empty">Unknown type</div>`;
+  return `<div class="card">${t.fields()}<button class="btn block" onclick="saveAsset('${key}')">Save</button><button class="btn ghost block" onclick="document.getElementById('back').click()">Cancel</button></div>`;
+};
+window.saveAsset = (key) => { toast(ASSET_TYPES[key].label + " saved (demo only)"); stack = [{ name: "more" }, { name: "assets" }]; render(); };
+screens.asset = (id) => {
+  const a = DATA.assets.find(x => x.id === id); if (!a) return `<div class="empty">Not found</div>`;
+  const c = calcAsset(a);
+  return `<div class="card"><div class="muted">${ASSET_TYPES[a.type].label}</div><div class="big">${c.value == null ? "Not valued" : fmt(c.value)}</div><div class="muted">Net value after deductions</div></div>
+    <div class="section-title">Workings</div><div class="card">${rowsHtml(c.rows)}</div>
+    <div class="grid"><button class="btn" onclick="toast('Edit (demo)')">Edit</button><button class="btn ghost" onclick="toast('Valuation added (demo)')">Add valuation</button></div>`;
+};
+
+const sumBy = (arr, f) => arr.reduce((s, x) => s + f(x), 0);
+screens.pf = () => `<div class="card"><div class="muted">Net total, PF accounts</div><div class="big">${fmt(sumBy(DATA.pf, p => p.balance))}</div><div class="muted">Balance = contributions + interest − withdrawals</div></div>
+  ${DATA.pf.map(p => `<div class="card"><div class="row" style="border:0"><div><b>${p.kind}</b><div class="muted">${p.maturity === '-' ? 'Balance from contributions and interest' : 'Maturity ' + p.maturity}</div></div><b>${fmt(p.balance)}</b></div></div>`).join("")}
+  <button class="btn block" onclick="toast('Add contribution (demo)')">+ Contribution / interest</button>`;
+screens.trading = () => {
+  const value = sumBy(DATA.trades, t => t.value), cost = sumBy(DATA.trades, t => t.cost);
+  return `<div class="card"><div class="muted">Net total, trading</div><div class="big">${fmt(value)}</div><div class="muted">Cost ${fmt(cost)} · Unrealised ${fmt(value - cost)}</div></div>
+  <div class="card">${DATA.trades.map(t => `<div class="row"><div><b>${t.sym}</b><div class="muted">${t.qty} shares · ${t.kind}</div></div><div style="text-align:right">${fmt(t.value)}<div class="in">+${fmt(t.value - t.cost)}</div></div></div>`).join("")}
+  <div class="muted" style="margin-top:8px">Charges (brokerage, STT, GST) are listed per trade.</div></div>
+  <button class="btn block" onclick="toast('New trade (demo)')">+ Record trade</button>`;
+};
+screens.biz = () => `<div class="card"><div class="muted">Net total sent to business</div><div class="big">${fmt(sumBy(DATA.businessTransfers, t => t.amt))}</div><div class="muted">Money moved out of personal accounts</div></div>
+  ${DATA.businessTransfers.map(t => `<div class="card"><div class="row" style="border:0"><div><b>${t.to}</b><div class="muted">${t.date}</div></div><b>${fmt(t.amt)}</b></div></div>`).join("")}
+  <button class="btn block" onclick="toast('Transfer to business (demo)')">+ Transfer to business</button>`;
+screens.borrowers = () => {
+  const lent = sumBy(DATA.borrowers.filter(b => b.direction === "Lent"), b => b.outstanding);
+  const owed = sumBy(DATA.borrowers.filter(b => b.direction === "Borrowed"), b => b.outstanding);
+  return `<div class="card"><div class="muted">Net receivable (lent minus borrowed)</div><div class="big ${lent - owed < 0 ? 'out' : 'in'}">${fmt(lent - owed)}</div><div class="muted">Lent ${fmt(lent)} · Owed ${fmt(owed)}</div></div>
+  ${DATA.borrowers.map(b => `<div class="card"><div class="row" style="border:0"><div><b>${b.name}</b><div class="muted">${b.direction} · due ${b.due}</div></div><div style="text-align:right"><b class="${b.direction === 'Lent' ? 'in' : 'out'}">${fmt(b.outstanding)}</b><div class="muted">of ${fmt(b.principal)}</div></div></div></div>`).join("")}
+  <button class="btn block" onclick="toast('New borrower (demo)')">+ New borrower</button>`;
+};
+screens.pledges = () => `<div class="card"><div class="muted">Net total, pledge loans</div><div class="big">${fmt(sumBy(DATA.pledges, p => p.principal))}</div><div class="muted">Items pledged: ${fmt(sumBy(DATA.inventory.filter(i => i.status === "Pledged"), i => i.value))}</div></div>
+  ${DATA.pledges.map(p => `<div class="card"><div class="row" style="border:0"><div><b>${p.lender}</b><div class="muted">${p.items}</div></div><b>${fmt(p.principal)}</b></div>
+  <div class="row"><span class="muted">Due ${p.due}</span><span class="badge ${p.ltv > 75 ? 'warn' : 'ok'}">LTV ${p.ltv}%</span></div></div>`).join("")}
+  <button class="btn block" onclick="toast('New pledge (demo)')">+ New pledge</button>`;
+screens.obligations = () => `<div class="card"><div class="muted">Net total due</div><div class="big">${fmt(sumBy(DATA.obligations, o => o.amount))}</div><div class="muted">${DATA.obligations.length} open dues</div></div>
+  <div class="card">${DATA.obligations.map(o => `<div class="row"><div><b>${o.title}</b><div class="muted">${o.cat} · due ${o.due}</div></div><div style="text-align:right">${fmt(o.amount)}<div><button class="btn ghost" style="padding:4px 8px;font-size:12px" onclick="toast('Marked paid (demo)')">Paid</button></div></div></div>`).join("")}</div>
+  <div class="muted">Skip needs a reason. Paying creates the next due date.</div>`;
+screens.budgets = () => {
+  const lim = sumBy(DATA.budgets, b => b.limit), spent = sumBy(DATA.budgets, b => b.spent);
+  return `<div class="card"><div class="muted">Net total, this month</div><div class="big">${fmt(lim - spent)} left</div><div class="muted">Spent ${fmt(spent)} of ${fmt(lim)}</div></div>
+  <div class="card">${DATA.budgets.map(b => { const pct = Math.round(b.spent / b.limit * 100); return `<div class="row" style="display:block"><div style="display:flex;justify-content:space-between"><span>${b.name}</span><span class="muted">${pct}%</span></div><div class="bar"><i class="${pct >= 100 ? 'over' : ''}" style="width:${Math.min(pct, 100)}%"></i></div><div class="muted">${fmt(b.spent)} of ${fmt(b.limit)}</div></div>`; }).join("")}</div>
+  <button class="btn block" onclick="toast('Set budget (demo)')">+ Set budget</button>`;
+};
+screens.chits = () => `<div class="card"><div class="muted">Net total outlay, chit funds</div><div class="big">${fmt(sumBy(DATA.chits, c => c.monthly * c.paid - c.prize))}</div><div class="muted">Not counted as an asset until valued</div></div>
+  ${DATA.chits.map(c => `<div class="card"><b>${c.name}</b><div class="muted">${fmt(c.monthly)} a month · ${c.paid} of ${c.total} paid</div><div class="bar"><i style="width:${c.paid / c.total * 100}%"></i></div><div class="muted" style="margin-top:6px">Net outlay ${fmt(c.monthly * c.paid - c.prize)}</div></div>`).join("")}`;
+
+
+// ---------- recurring, transactions, period filter, breakdowns, pie ----------
+DATA.recurring = [
+  { id: "rc1", type: "in", name: "Salary", cat: "Salary", amt: 9500000, freq: "Monthly", day: 1, start: "2024-01-01" },
+  { id: "rc2", type: "in", name: "Tenant rent - Plot 14", cat: "Rental income", amt: 2500000, freq: "Monthly", day: 5, start: "2025-04-01" },
+  { id: "rc3", type: "out", name: "Home rent", cat: "Rent", amt: 2200000, freq: "Monthly", day: 28, start: "2024-01-01" },
+  { id: "rc4", type: "out", name: "Streaming subscription", cat: "Entertainment", amt: 64900, freq: "Monthly", day: 5, start: "2024-06-01" },
+  { id: "rc5", type: "out", name: "Vehicle insurance", cat: "Insurance", amt: 1250000, freq: "Yearly", month: 12, day: 18, start: "2024-12-18" },
+  { id: "rc6", type: "out", name: "Property tax - Plot 14", cat: "Property tax", amt: 350000, freq: "Yearly", month: 12, day: 10, start: "2024-12-10" },
+];
+const TX = [];
+let SEED = 42;
+const rand = () => { SEED = (SEED * 1103515245 + 12345) % 2147483648; return SEED / 2147483648; };
+const isoOf = (y, m, d) => `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+function occurrences(r) {
+  const out = []; const [sy, sm] = r.start.split("-").map(Number); const [ay, am] = ASOF.split("-").map(Number);
+  for (let y = sy, m = sm; y < ay || (y === ay && m <= am);) {
+    const d = isoOf(y, m, r.day ?? 1);
+    const hit = r.freq === "Monthly" || (r.freq === "Quarterly" && (m - sm) % 3 === 0) || (r.freq === "Yearly" && m === r.month);
+    if (hit && d >= r.start && d <= ASOF) out.push(d);
+    m++; if (m > 12) { m = 1; y++; }
+  }
+  return out;
+}
+DATA.recurring.forEach(r => occurrences(r).forEach(d => TX.push({ date: d, type: r.type, cat: r.cat, name: r.name, amt: r.amt, recurring: true })));
+const ONE_OFF = [
+  { type: "out", cat: "Groceries", n: [3, 4], lo: 30000, hi: 90000 },
+  { type: "out", cat: "Dining", n: [2, 3], lo: 25000, hi: 80000 },
+  { type: "out", cat: "Fuel", n: [2, 2], lo: 150000, hi: 300000 },
+  { type: "out", cat: "Utilities", n: [1, 1], lo: 120000, hi: 250000 },
+  { type: "out", cat: "Health", n: [0, 1], lo: 50000, hi: 300000 },
+  { type: "out", cat: "Travel", n: [0, 1], lo: 200000, hi: 1200000 },
+  { type: "out", cat: "Gifts", n: [0, 1], lo: 100000, hi: 500000 },
+  { type: "in", cat: "Other income", n: [0, 1], lo: 100000, hi: 800000 },
+];
+for (let y = 2024; y <= 2026; y++) for (let m = 1; m <= 12; m++) {
+  if (isoOf(y, m, 1) > ASOF) break;
+  ONE_OFF.forEach(o => {
+    const k = o.n[0] + Math.floor(rand() * (o.n[1] - o.n[0] + 1));
+    for (let i = 0; i < k; i++) {
+      const d = isoOf(y, m, 1 + Math.floor(rand() * 28)); if (d > ASOF) continue;
+      TX.push({ date: d, type: o.type, cat: o.cat, name: o.cat, amt: Math.round((o.lo + rand() * (o.hi - o.lo)) / 100) * 100 });
+    }
+  });
+  const ti = isoOf(y, m, 20);
+  if (m % 3 === 0 && ti <= ASOF) TX.push({ date: ti, type: "in", cat: "Interest received", name: "Bank interest", amt: 87260 });
+}
+TX.sort((a, b) => b.date.localeCompare(a.date));
+
+const PERIODS = [["month", "This month"], ["m3", "Last 3 months"], ["m6", "Last 6 months"], ["m12", "Last 12 months"], ["fy", "This financial year"], ["custom", "Custom"]];
+let PERIOD = { key: "month", from: "2026-06-01", to: ASOF };
+function periodRange() {
+  const ago = (n) => { const d = new Date(2026, 11, 1); d.setMonth(d.getMonth() - n); return isoOf(d.getFullYear(), d.getMonth() + 1, 1); };
+  switch (PERIOD.key) {
+    case "m3": return { from: ago(2), to: ASOF };
+    case "m6": return { from: ago(5), to: ASOF };
+    case "m12": return { from: ago(11), to: ASOF };
+    case "fy": return { from: "2026-04-01", to: ASOF };
+    case "custom": return { from: PERIOD.from, to: PERIOD.to };
+    default: return { from: "2026-12-01", to: ASOF };
+  }
+}
+const PERIOD_LABEL = () => PERIOD.key === "custom" ? `${PERIOD.from} to ${PERIOD.to}` : (PERIODS.find(p => p[0] === PERIOD.key) || [])[1];
+const inRange = (t, r) => t.date >= r.from && t.date <= r.to;
+const sumTx = (type, r) => TX.filter(t => t.type === type && inRange(t, r)).reduce((s, t) => s + t.amt, 0);
+function periodBar() {
+  return `<div style="overflow-x:auto;white-space:nowrap">${PERIODS.map(([k, l]) => `<span class="chip ${PERIOD.key === k ? "on" : ""}" onclick="setPeriod('${k}')">${l}</span>`).join("")}</div>` +
+    (PERIOD.key === "custom" ? `<div class="grid" style="margin-top:8px"><div><label>From</label><input type="date" value="${PERIOD.from}" onchange="setCustom('from',this.value)"></div><div><label>To</label><input type="date" value="${PERIOD.to}" onchange="setCustom('to',this.value)"></div></div>` : "");
+}
+window.setPeriod = (k) => { PERIOD.key = k; render(); };
+window.setCustom = (w, v) => { PERIOD[w] = v; render(); };
+window.openFlow = (t) => { PERIOD.key = "month"; go("flow", t); };
+window.openCat = (t, c) => go("catEntries", encodeURIComponent(t + "|" + c));
+
+const PIE_COLORS = ["#2563eb", "#d97706", "#9333ea", "#dc2626", "#0891b2", "#db2777", "#4b5563", "#ca8a04", "#7c3aed", "#0369a1", "#be123c", "#334155"];
+const SAVE_COLOR = "#16a34a";
+let PIE_ROT = 0;
+function slicePath(a0, a1, cx, cy, r) {
+  const x0 = cx + r * Math.cos(a0), y0 = cy + r * Math.sin(a0), x1 = cx + r * Math.cos(a1), y1 = cy + r * Math.sin(a1);
+  return `M${cx},${cy} L${x0.toFixed(2)},${y0.toFixed(2)} A${r},${r} 0 ${a1 - a0 > Math.PI ? 1 : 0} 1 ${x1.toFixed(2)},${y1.toFixed(2)} Z`;
+}
+function pieBlock() {
+  const r = periodRange();
+  const inc = sumTx("in", r), exp = sumTx("out", r);
+  const cats = {}; TX.forEach(t => { if (t.type === "out" && inRange(t, r)) cats[t.cat] = (cats[t.cat] || 0) + t.amt; });
+  const list = Object.entries(cats).sort((a, b) => b[1] - a[1]);
+  const base = Math.max(inc, exp), saved = Math.max(0, inc - exp);
+  const slices = list.map(([label, value], i) => ({ label, value, color: PIE_COLORS[i % PIE_COLORS.length] }));
+  if (saved > 0) slices.push({ label: "Unspent", value: saved, color: SAVE_COLOR, unspent: true });
+  const total = slices.reduce((s, x) => s + x.value, 0);
+  let a = -Math.PI / 2; const cx = 100, cy = 100, R = 100;
+  const parts = slices.map(s => {
+    if (s.value <= 0 || total <= 0) return "";
+    const ang = s.value / total * 2 * Math.PI;
+    const shape = ang >= 2 * Math.PI - 1e-6 ? `<circle cx="${cx}" cy="${cy}" r="${R}" fill="${s.color}"/>` : `<path d="${slicePath(a, a + ang, cx, cy, R)}" fill="${s.color}"/>`;
+    const pct = base ? s.value / base * 100 : 0;
+    let label = "";
+    if (pct >= 2) {
+      const mid = a + ang / 2, rr = R + 8;
+      const x = (cx + rr * Math.cos(mid)).toFixed(1), y = (cy + rr * Math.sin(mid)).toFixed(1);
+      const anchor = Math.cos(mid) >= 0 ? "start" : "end";
+      label = `<text x="${x}" y="${y}" text-anchor="${anchor}" font-size="10" font-weight="700" style="fill:var(--ink)">${s.label}</text>` +
+              `<text x="${x}" y="${(parseFloat(y) + 11).toFixed(1)}" text-anchor="${anchor}" font-size="10" style="fill:var(--muted)">${pct.toFixed(0)}%</text>`;
+    }
+    a += ang;
+    return shape + label;
+  }).join("");
+  return `
+    <svg id="pie" viewBox="-120 -120 440 440" style="width:100%;max-width:330px;height:auto;display:block;margin:4px auto 0;touch-action:none;cursor:grab"><g id="pieRot" transform="rotate(${PIE_ROT} 100 100)">${parts}</g></svg>
+    ${exp > inc ? `<div style="margin-top:8px;text-align:center"><span class="badge warn">Spent ${fmt(exp - inc)} more than income</span></div>` : ""}
+    ${inc === 0 ? `<div class="muted" style="text-align:center">No income in this period. Percentages are of spending.</div>` : ""}`;
+}
+function initPie() {
+  const svg = document.getElementById("pie"); if (!svg) return;
+  let startA = null, baseRot = 0;
+  const ang = (e) => { const b = svg.getBoundingClientRect(); return Math.atan2(e.clientY - (b.top + b.height / 2), e.clientX - (b.left + b.width / 2)) * 180 / Math.PI; };
+  const apply = () => { const g = document.getElementById("pieRot"); if (g) g.setAttribute("transform", `rotate(${PIE_ROT} 100 100)`); };
+  svg.onpointerdown = (e) => { startA = ang(e); baseRot = PIE_ROT; svg.setPointerCapture(e.pointerId); };
+  svg.onpointermove = (e) => { if (startA === null) return; PIE_ROT = baseRot + (ang(e) - startA); apply(); };
+  svg.onpointerup = svg.onpointercancel = () => { startA = null; };
+}
+window.spinPie = () => {
+  const from = PIE_ROT, to = PIE_ROT + 720, t0 = performance.now();
+  const step = (now) => {
+    const k = Math.min(1, (now - t0) / 1000), e = 1 - Math.pow(1 - k, 3);
+    PIE_ROT = from + (to - from) * e;
+    const g = document.getElementById("pieRot"); if (g) g.setAttribute("transform", `rotate(${PIE_ROT} 100 100)`);
+    if (k < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+};
+
+const recentTx = (n) => TX.slice(0, n).map(t => `<div class="row"><div><b>${t.name}</b><div class="muted">${t.date} · ${t.cat}${t.recurring ? " · recurring" : ""}</div></div><span class="${t.type === "in" ? "in" : "out"}">${t.type === "in" ? "+" : "-"}${fmt(t.amt)}</span></div>`).join("");
+
+screens.home = () => {
+  const mIn = sumTx("in", { from: "2026-12-01", to: ASOF }), mOut = sumTx("out", { from: "2026-12-01", to: ASOF });
+  const nw = netWorth();
+  return `<div class="card"><div class="muted">Net worth</div><div class="big">${fmt(nw.total)}</div><div class="muted">Assets and PF, minus card and borrowed</div></div>
+    <div class="grid">
+      <button class="tile" onclick="openFlow('in')"><span class="muted">In this month</span><b class="in" style="font-size:18px;display:block">${fmt(mIn)}</b><span class="muted">Tap for breakdown</span></button>
+      <button class="tile" onclick="openFlow('out')"><span class="muted">Out this month</span><b class="out" style="font-size:18px;display:block">${fmt(mOut)}</b><span class="muted">Tap for breakdown</span></button>
+    </div>
+    <div class="section-title">Spending and savings</div>
+    <div class="card">${periodBar()}<div style="margin-top:10px">${pieBlock()}</div></div>
+    <div class="section-title">Recent entries</div>
+    <div class="card">${recentTx(6)}</div>`;
+};
+screens.flow = (type) => {
+  const r = periodRange(); const list = TX.filter(t => t.type === type && inRange(t, r));
+  const cats = {}; list.forEach(t => { cats[t.cat] = cats[t.cat] || { amt: 0, n: 0 }; cats[t.cat].amt += t.amt; cats[t.cat].n++; });
+  const total = Object.values(cats).reduce((s, c) => s + c.amt, 0);
+  const rows = Object.entries(cats).sort((a, b) => b[1].amt - a[1].amt);
+  return `${periodBar()}
+    <div class="card"><div class="muted">${type === "in" ? "Money in" : "Money out"} · ${PERIOD_LABEL()}</div><div class="big ${type === "in" ? "in" : "out"}">${fmt(total)}</div><div class="muted">${list.length} entries in ${rows.length} categories</div></div>
+    <div class="card">${rows.length ? rows.map(([c, v]) => { const pct = total ? v.amt / total * 100 : 0; return `<div class="row" style="display:block;cursor:pointer" onclick="openCat('${type}','${c}')"><div style="display:flex;justify-content:space-between"><b>${c}</b><span>${fmt(v.amt)}</span></div><div class="bar"><i style="width:${pct.toFixed(1)}%"></i></div><div class="muted">${pct.toFixed(1)}% · ${v.n} entries</div></div>`; }).join("") : '<div class="empty">No entries in this period</div>'}</div>`;
+};
+screens.catEntries = (arg) => {
+  const [type, cat] = decodeURIComponent(arg).split("|"); const r = periodRange();
+  const list = TX.filter(t => t.type === type && t.cat === cat && inRange(t, r));
+  const total = list.reduce((s, t) => s + t.amt, 0);
+  return `${periodBar()}<div class="card"><div class="muted">${cat} · ${PERIOD_LABEL()}</div><div class="big">${fmt(total)}</div><div class="muted">${list.length} entries</div></div>
+    <div class="card">${list.length ? list.map(t => `<div class="row"><div><b>${t.name}</b><div class="muted">${t.date}${t.recurring ? " · recurring" : ""}</div></div><span class="${type === "in" ? "in" : "out"}">${fmt(t.amt)}</span></div>`).join("") : '<div class="empty">No entries</div>'}</div>`;
+};
+
+const nextOcc = (r) => {
+  const [ay, am, ad] = ASOF.split("-").map(Number);
+  if (r.freq === "Yearly") { let d = isoOf(ay, r.month, r.day); if (d < ASOF) d = isoOf(ay + 1, r.month, r.day); return d; }
+  const sm = Number(r.start.slice(5, 7));
+  for (let k = 0; k < 60; k++) {
+    const m0 = ay * 12 + (am - 1) + k, y = Math.floor(m0 / 12), m = m0 % 12 + 1;
+    if (r.freq === "Quarterly" && (m - sm) % 3 !== 0) continue;
+    const d = isoOf(y, m, r.day); if (d >= ASOF) return d;
+  }
+  return "-";
+};
+const recurMonthly = () => DATA.recurring.reduce((s, r) => {
+  const per = r.freq === "Monthly" ? r.amt : r.freq === "Quarterly" ? r.amt / 3 : r.amt / 12;
+  return s + (r.type === "in" ? per : -per);
+}, 0);
+screens.recurring = () => `<div class="card"><div class="muted">Net per month from recurring rules</div><div class="big ${recurMonthly() < 0 ? "out" : "in"}">${fmt(Math.round(recurMonthly()))}</div><div class="muted">Yearly rules shown as one-twelfth</div></div>
+  ${DATA.recurring.map(r => `<div class="card"><div class="row" style="border:0"><div><b>${r.name}</b><div class="muted">${r.cat} · ${r.freq}${r.freq === "Yearly" ? "" : " · day " + r.day} · next ${nextOcc(r)}</div></div><b class="${r.type === "in" ? "in" : "out"}">${r.type === "in" ? "+" : "-"}${fmt(r.amt)}</b></div></div>`).join("")}
+  <button class="btn block" onclick="go('form','recurring')">+ Add recurring income or expense</button>
+  <div class="muted" style="margin-top:8px">Each due date waits for your confirmation before it is posted.</div>`;
+
+FORMS.recurring = { title: "Recurring entry", fields: () => `
+  ${F.sel("Type", ["Income","Expense"])}
+  ${F.txt("Name", "e.g. Salary, Home rent")}
+  ${F.amt()}
+  ${F.sel("Category", EXP.concat(INC))}
+  ${F.accSel("Account")}
+  ${F.sel("Frequency", ["Monthly","Quarterly","Yearly"])}
+  ${F.date("First date")}
+  ${F.date("Ends on (optional)")}
+  ${F.note("Each due date appears on Home to confirm before it is posted.")}` };
+ADD_TILES.push(["recurring", "Recurring income or expense"]);
+
+screens.more = () => {
+  const items = [["Recurring income and expenses","recurring"],["Assets","assets"],["Inventory and real estate","inventory"],["Borrowers and loans","borrowers"],["Pledges","pledges"],["Budgets","budgets"],["Categories","categories"],["Obligations (due dates)","obligations"],["Chit funds","chits"],["PF (EPF, PPF, VPF)","pf"],["Trading","trading"],["Business transfers","biz"],["Reminders","reminders"],["Backup and restore","backup"],["Settings","settings"],["Audit log","audit"]];
+  return `<div class="card">${items.map(([t, k]) => `<div class="row" style="cursor:pointer" onclick="go('${k}')"><span>${t}</span><span class="muted">›</span></div>`).join("")}</div>`;
+};
+function bellCount() { return DATA.reminders.length; }
+
+
+// ---------- lock, notes, settings ----------
+const notesField = () => `<label>Notes</label><textarea id="notes" rows="3" placeholder="Write anything about this entry"></textarea>`;
+screens.form = (key) => {
+  const f = FORMS[key]; if (!f) return `<div class="empty">Unknown form</div>`;
+  return `<div class="card">${f.fields()}${notesField()}
+    <button class="btn block" onclick="save('${key}')">Save</button>
+    <button class="btn ghost block" onclick="document.getElementById('back').click()">Cancel</button></div>`;
+};
+screens.assetNew = (key) => {
+  const t = ASSET_TYPES[key]; if (!t) return `<div class="empty">Unknown type</div>`;
+  return `<div class="card">${t.fields()}${notesField()}<button class="btn block" onclick="saveAsset('${key}')">Save</button><button class="btn ghost block" onclick="document.getElementById('back').click()">Cancel</button></div>`;
+};
+screens.settings = () => `<div class="card">
+  <div class="row"><span>Unlock with fingerprint</span><span class="badge ok">On</span></div>
+  <div class="row"><span>PIN backup</span><span>Set</span></div>
+  <div class="row"><span>Auto-lock after</span><span>5 minutes</span></div>
+  <div class="row"><span>Base currency</span><span>INR</span></div>
+  <div class="row"><span>Financial year starts</span><span>April</span></div>
+  <div class="row"><span>Number format</span><span>Indian (lakh, crore)</span></div>
+  <div class="row"><span>Valuation update every</span><span>3 months</span></div>
+  <div class="row"><span>Reminder lead time</span><span>7 days</span></div>
+  <div class="row"><span>Pledge LTV warning</span><span>75%</span></div>
+  <div class="row"><span>Screen capture block</span><span>On</span></div>
+  </div>
+  <button class="btn block" onclick="lockNow()">Lock app now</button>
+  <div class="muted" style="margin-top:8px">Settings are placeholders in this demo.</div>`;
+window.fingerUnlock = () => {
+  document.getElementById("lockmsg").textContent = "Reading fingerprint...";
+  document.getElementById("fp").classList.add("scan");
+  setTimeout(unlockNow, 900);
+};
+window.pinUnlock = () => {
+  if (document.getElementById("pin").value === "1234") unlockNow();
+  else document.getElementById("lockmsg").textContent = "Wrong PIN (demo PIN is 1234)";
+};
+function unlockNow() {
+  const l = document.getElementById("lock"); l.hidden = true;
+  document.getElementById("fp").classList.remove("scan");
+  document.getElementById("lockmsg").textContent = "Touch the sensor";
+  document.getElementById("pin").value = "";
+  toast("Unlocked");
+}
+window.lockNow = () => { document.getElementById("lock").hidden = false; };
+
+
+// ---------- category-specific entry, business valuation ----------
+const CAT_SPEC = {
+  "Groceries": [["a","Amount (₹)"],["d","Date"],["t","Store name","e.g. Big Bazaar"],["t","Items bought (count)","e.g. 12"],["s","Payment mode",["Cash","UPI","Card"]]],
+  "Dining": [["a","Bill amount (₹)"],["d","Date"],["t","Restaurant","e.g. Cafe name"],["t","People","e.g. 4"],["a","Tip or service charge (₹)"],["s","Payment mode",["Cash","UPI","Card"]]],
+  "Rent": [["a","Rent amount (₹)"],["d","Date paid"],["t","Rent for month","e.g. Dec 2026"],["t","Landlord name"],["a","Late fee (₹)"],["s","Paid from","ACC"]],
+  "Utilities": [["s","Bill type",["Electricity","Water","Gas","Internet","Mobile"]],["a","Bill amount (₹)"],["d","Bill date"],["d","Due date"],["t","Billing period","e.g. Nov 2026"],["t","Units used (optional)","e.g. 245 kWh"],["s","Paid from","ACC"]],
+  "Fuel": [["s","Fuel type",["Petrol","Diesel","CNG","EV charging"]],["t","Vehicle","e.g. Car - Swift"],["t","Litres or units","e.g. 32"],["a","Price per litre (₹)"],["t","Odometer (km)","e.g. 45210"],["d","Date"],["s","Paid from","ACC"]],
+  "Travel": [["s","Mode",["Flight","Train","Bus","Cab","Hotel","Other"]],["t","From","e.g. Chennai"],["t","To","e.g. Mumbai"],["d","Travel date"],["t","Trip purpose","e.g. Family visit"],["t","Booking reference (optional)"],["a","Amount (₹)"]],
+  "Health": [["t","Patient name"],["t","Hospital or clinic"],["s","Type",["Consultation","Medicine","Test","Surgery","Other"]],["d","Date"],["a","Amount (₹)"],["s","Claimable from insurance?",["No","Yes"]]],
+  "Insurance": [["t","Policy name","e.g. Vehicle policy"],["s","Premium mode",["Yearly","Half-yearly","Quarterly","Monthly"]],["a","Premium paid (₹)"],["d","Paid on"],["d","Next due date"],["t","Policy number (last 4 only)","e.g. 1234"]],
+  "Education": [["t","Student name"],["t","Institute"],["t","Course or fee type","e.g. Tuition term 2"],["t","Academic year","e.g. 2026-27"],["a","Amount (₹)"],["d","Date"]],
+  "Entertainment": [["s","Type",["Movie","OTT subscription","Event","Game","Trip out","Other"]],["t","Place or platform"],["t","People","e.g. 2"],["a","Amount (₹)"],["d","Date"]],
+  "Property tax": [["s","Property",["Plot 14"]],["t","Assessment year","e.g. 2026-27"],["a","Tax amount (₹)"],["d","Due date"],["d","Paid on"]],
+  "Society maintenance": [["t","Society name"],["t","Flat or plot no."],["t","Month covered","e.g. Dec 2026"],["a","Maintenance (₹)"],["a","Late charge (₹)"],["d","Due date"]],
+  "Gifts": [["t","Recipient"],["s","Occasion",["Birthday","Wedding","Festival","Other"]],["t","Gift description"],["a","Amount (₹)"],["d","Date"]],
+  "Other": [["t","What was it for"],["a","Amount (₹)"],["d","Date"],["s","Paid from","ACC"]],
+  "Salary": [["t","Employer"],["t","Pay month","e.g. Nov 2026"],["a","Gross salary (₹)"],["a","PF deduction (₹)"],["a","Tax deducted, TDS (₹)"],["a","Other deductions (₹)"],["s","Credited to","ACC"],["d","Date received"]],
+  "Interest received": [["t","Bank or payer"],["t","Interest period","e.g. Sep to Nov 2026"],["a","Interest amount (₹)"],["a","TDS deducted (₹)"],["s","Credited to","ACC"],["d","Date received"]],
+  "Rental income": [["t","Tenant name"],["t","Property","e.g. Plot 14"],["t","Rent for month","e.g. Dec 2026"],["a","Rent received (₹)"],["a","Maintenance deducted (₹)"],["s","Credited to","ACC"],["d","Date received"]],
+  "Other income": [["s","Type",["Bonus","Refund","Dividend","Cashback","Gift received","Other"]],["t","Source"],["a","Amount (₹)"],["a","Tax deducted (₹)"],["s","Credited to","ACC"],["d","Date"]],
+};
+const buildCat = (spec) => spec.map(([k, label, x]) => {
+  if (k === "a") return F.amt(label);
+  if (k === "d") return F.date(label);
+  if (k === "s") return F.sel(label, x === "ACC" ? DATA.accounts.map(a => a.name) : x);
+  return F.txt(label, x || "");
+}).join("");
+screens.add = () => `<div class="section-title">What do you want to add?</div><div class="grid">
+  <button class="tile" onclick="go('catPick','out')"><b>Expense</b><span class="muted">Pick a category</span></button>
+  <button class="tile" onclick="go('catPick','in')"><b>Income</b><span class="muted">Pick a category</span></button>
+  ${ADD_TILES.filter(([k]) => k !== "expense" && k !== "income").map(([k, t]) => `<button class="tile" onclick="go('form','${k}')"><b>${t}</b><span class="muted">Tap to fill</span></button>`).join("")}</div>`;
+screens.catPick = (type) => { const list = type === "in" ? INC : EXP; return `<div class="section-title">${type === "in" ? "Income" : "Expense"} category</div><div class="grid">${list.map(c => `<button class="tile" onclick="go('catForm','${type}|${c}')"><b>${c}</b><span class="muted">${CAT_SPEC[c].length} fields</span></button>`).join("")}</div>`; };
+screens.catForm = (arg) => {
+  const [type, cat] = String(arg).split("|"); const spec = CAT_SPEC[cat];
+  if (!spec) return `<div class="empty">Unknown category</div>`;
+  return `<div class="card">${buildCat(spec)}${notesField()}
+    <button class="btn block" onclick="saveCat('${type}','${cat}')">Save</button>
+    <button class="btn ghost block" onclick="document.getElementById('back').click()">Cancel</button></div>`;
+};
+window.saveCat = (type, cat) => { toast(cat + (type === "in" ? " income" : " expense") + " saved (demo only)"); stack = [{ name: "home" }]; render(); };
+
+// business in valuation and net worth
+DATA.businessValuation = null;
+const bizCost = () => sumBy(DATA.businessTransfers, t => t.amt);
+const bizValue = () => DATA.businessValuation ?? bizCost();
+FORMS.valuation = { title: "Update value", fields: () => `
+  ${F.sel("What to value", DATA.inventory.map(i => i.name).concat(["My service business"]))}
+  ${F.amt("New value (₹)")}${F.date("Valuation date")}
+  ${F.txt("Source", "e.g. Jeweller quote, registrar rate, CA estimate")}
+  ${F.note("The business counts at cost until you enter a valuation.")}` };
+screens.biz = () => `<div class="card"><div class="muted">Net total, business</div><div class="big">${fmt(bizValue())}</div><div class="muted">${DATA.businessValuation == null ? "At cost until a valuation is entered" : "Latest valuation"}</div></div>
+  <div class="card"><div class="row"><span>Money sent to business</span><span>${fmt(bizCost())}</span></div>
+  <div class="row"><span>Latest valuation</span><span>${DATA.businessValuation == null ? '<span class="badge stale">none</span>' : fmt(DATA.businessValuation)}</span></div></div>
+  <div class="section-title">Transfers</div>
+  <div class="card">${DATA.businessTransfers.map(t => `<div class="row"><div><b>${t.to}</b><div class="muted">${t.date}</div></div><b>${fmt(t.amt)}</b></div>`).join("")}</div>
+  <div class="grid"><button class="btn" onclick="go('form','valuation')">+ Add valuation</button><button class="btn ghost" onclick="toast('Transfer to business (demo)')">+ Transfer</button></div>`;
+
+
+// ---------- fuel mileage, friendly category builder, chit monthly table ----------
+CAT_SPEC.Fuel = [
+  ["s","Fuel type",["Petrol","Diesel","CNG","EV charging"]],
+  ["t","Vehicle","e.g. Car - Swift"],
+  ["t","Litres or units","e.g. 32"],
+  ["a","Price per litre (₹)"],
+  ["t","Odometer now (km)","e.g. 45210"],
+  ["t","Odometer at last fill (km)","e.g. 44780"],
+  ["t","Mileage (km per litre)","e.g. 14.5"],
+  ["d","Date"],
+  ["s","Paid from","ACC"],
+];
+screens.catPick = (type) => {
+  const list = type === "in" ? INC : EXP;
+  return `<div class="section-title">${type === "in" ? "Income" : "Expense"} category</div><div class="grid">
+    ${list.map(c => `<button class="tile" onclick="go('catForm','${type}|${c}')"><b>${c}</b><span class="muted">${CAT_SPEC[c].length} fields</span></button>`).join("")}
+    <button class="tile" onclick="go('newCat','${type}')" style="border-style:dashed"><b>+ New category</b><span class="muted">Build your own form</span></button></div>`;
+};
+
+const FIELD_TYPES = [["a","💰 Amount"],["d","📅 Date"],["t","✏️ Text"],["n","🔢 Number"],["s","📋 Choice list"],["y","✅ Yes or no"],["p","📷 Photo"],["m","📝 Long note"]];
+let NEWCAT = null;
+const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+screens.newCat = (type) => {
+  if (!NEWCAT || NEWCAT.type !== type) NEWCAT = { type, name: "", fields: [] };
+  return `<div class="card">
+      <label>Category name</label>
+      <input value="${esc(NEWCAT.name)}" placeholder="e.g. Pet care" oninput="NEWCAT.name=this.value">
+      <label>This is a</label>
+      <div>${[["out","Expense"],["in","Income"]].map(([k, l]) => `<span class="chip ${NEWCAT.type === k ? "on" : ""}" onclick="setNewType('${k}')">${l}</span>`).join("")}</div>
+    </div>
+    <div class="section-title">Add fields. Tap to add.</div>
+    <div>${FIELD_TYPES.map(([k, l]) => `<span class="chip" onclick="addNewField('${k}')">${l}</span>`).join("")}</div>
+    <div class="section-title">Your entry form</div>
+    <div class="card">
+      ${NEWCAT.fields.length ? NEWCAT.fields.map((f, i) => `<div class="card" style="margin:8px 0">
+          <div class="muted">${FIELD_TYPES.find(x => x[0] === f.k)[1]}</div>
+          <input value="${esc(f.label)}" placeholder="Field name" oninput="NEWCAT.fields[${i}].label=this.value">
+          ${f.k === "s" ? `<input value="${esc(f.opts)}" placeholder="Choices, comma separated" oninput="NEWCAT.fields[${i}].opts=this.value">` : ""}
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button class="btn ghost" onclick="moveField(${i},-1)">Up</button>
+            <button class="btn ghost" onclick="moveField(${i},1)">Down</button>
+            <button class="btn danger" onclick="removeField(${i})">Remove</button>
+          </div></div>`).join("") : '<div class="empty">No fields yet. Tap a field above to add it.</div>'}
+      ${NEWCAT.fields.length ? `<div class="section-title">Preview</div>${NEWCAT.fields.map(f => previewField(f)).join("")}` : ""}
+      <button class="btn block" onclick="saveNewCat()">Save category</button>
+    </div>
+    <button class="btn ghost block" onclick="document.getElementById('back').click()">Cancel</button>`;
+};
+function previewField(f) {
+  const label = esc(f.label || "Field");
+  if (f.k === "s") return F.sel(label, f.opts.split(",").map(x => x.trim()).filter(Boolean));
+  if (f.k === "y") return F.sel(label, ["Yes", "No"]);
+  if (f.k === "a") return F.amt(label);
+  if (f.k === "d") return F.date(label);
+  if (f.k === "m") return `<label>${label}</label><textarea rows="2" placeholder="Long note"></textarea>`;
+  if (f.k === "p") return `<label>${label}</label><button class="btn ghost block">Attach photo</button>`;
+  return F.txt(label, f.k === "n" ? "e.g. 10" : "");
+}
+window.setNewType = (t) => { NEWCAT.type = t; render(); };
+window.addNewField = (k) => { const label = FIELD_TYPES.find(x => x[0] === k)[1].replace(/^\S+\s/, ""); NEWCAT.fields.push({ k, label, opts: "Option 1, Option 2" }); render(); };
+window.moveField = (i, d) => { const j = i + d; if (j < 0 || j >= NEWCAT.fields.length) return; [NEWCAT.fields[i], NEWCAT.fields[j]] = [NEWCAT.fields[j], NEWCAT.fields[i]]; render(); };
+window.removeField = (i) => { NEWCAT.fields.splice(i, 1); render(); };
+window.saveNewCat = () => {
+  const name = NEWCAT.name.trim(), type = NEWCAT.type;
+  if (!name) return toast("Give the category a name");
+  if (!NEWCAT.fields.length) return toast("Add at least one field");
+  if (CAT_SPEC[name]) return toast("That category already exists");
+  CAT_SPEC[name] = NEWCAT.fields.map(f => {
+    const label = f.label || "Field";
+    if (f.k === "s") return ["s", label, f.opts.split(",").map(x => x.trim()).filter(Boolean)];
+    if (f.k === "y") return ["s", label, ["Yes", "No"]];
+    if (f.k === "p") return ["t", label, "Attach photo later"];
+    if (f.k === "m") return ["t", label, "Long note"];
+    if (f.k === "n") return ["t", label, "e.g. 10"];
+    if (f.k === "a" || f.k === "d") return [f.k, label];
+    return ["t", label, ""];
+  });
+  (type === "in" ? INC : EXP).push(name);
+  NEWCAT = null;
+  toast(name + " category created");
+  stack = [{ name: "add" }, { name: "catPick", arg: type }];
+  render();
+};
+
+// chit schedule with installment period, monthly table and returns
+DATA.chits[0].prize = 8000000; DATA.chits[0].wonMonth = 3; DATA.chits[0].every = 1;
+DATA.chits.push({ name: "Chit group E", monthly: 1000000, every: 4, paid: 3, total: 12, prize: 0, wonMonth: 0 });
+const everyOf = (c) => c.every || 1;
+const periodText = (c) => everyOf(c) === 1 ? "every month" : "every " + everyOf(c) + " months";
+const timeOf = (c, k) => (k - 1) * everyOf(c) + 1;          // month number of installment k
+function chitFlows(c, projected, won = c.wonMonth) {
+  const out = [];
+  for (let k = 1; k <= c.total; k++) {
+    let v = 0;
+    if (projected || k <= c.paid) v -= c.monthly;
+    const prize = projected ? assumedPrize(c) : c.prize;
+    if (won && k === won && prize) v += prize;
+    out.push({ k, t: timeOf(c, k), v });
+  }
+  return out;
+}
+function chitIRR(flows) {
+  const npv = (r) => flows.reduce((s, f) => s + f.v / Math.pow(1 + r, f.t), 0);
+  let prevR = -0.495, prevV = npv(prevR);
+  for (let r = -0.494; r <= 1.0; r += 0.001) {
+    const v = npv(r);
+    if (prevV * v <= 0) {
+      let lo = prevR, hi = r;
+      for (let i = 0; i < 80; i++) { const mid = (lo + hi) / 2; if (npv(lo) * npv(mid) <= 0) hi = mid; else lo = mid; }
+      return (lo + hi) / 2;
+    }
+    prevR = r; prevV = v;
+  }
+  return null;
+}
+FORMS.deposit = { title: "Chit, PF or deposit", fields: () => `
+  ${F.sel("Type", ["Chit installment","PF contribution","PPF deposit","FD (new)","RD (monthly)"])}
+  ${F.txt("Name", "e.g. Chit group D")}
+  ${F.amt("Amount (₹)")}${F.date()}
+  ${F.sel("Chit installment period", ["Every 1 month","Every 2 months","Every 3 months","Every 4 months","Every 6 months"])}
+  ${F.txt("Interest rate (% a year)", "Leave blank for chit")}
+  ${F.sel("Compounding", ["Quarterly","Monthly","Yearly"])}
+  ${F.txt("Tenure (months)", "e.g. 12")}
+  ${F.accSel("Paid from")}` };
+screens.chits = () => {
+  const net = sumBy(DATA.chits, c => c.monthly * c.paid - c.prize);
+  return `<div class="card"><div class="muted">Net total, chit funds (paid minus prize)</div><div class="big ${net > 0 ? "out" : "in"}">${fmt(net)}</div><div class="muted">Tap a chit for the monthly table and return</div></div>
+  ${DATA.chits.map((c, i) => `<div class="card" style="cursor:pointer" onclick="go('chit','${i}')"><b>${c.name}</b><div class="muted">${fmt(c.monthly)} ${periodText(c)} · ${c.paid} of ${c.total} paid</div><div class="bar"><i style="width:${c.paid / c.total * 100}%"></i></div><div class="muted" style="margin-top:6px">Net ${fmt(c.monthly * c.paid - c.prize)}${c.prize ? " · prize won" : ""}</div></div>`).join("")}`;
+};
+screens.chit = (idx) => {
+  const c = DATA.chits[Number(idx)]; if (!c) return `<div class="empty">Not found</div>`;
+  const actual = chitFlows(c, false);
+  const net = actual.reduce((s, f) => s + f.v, 0);
+  const totalPaid = c.monthly * c.paid;
+  const annual = (r) => r == null ? null : Math.pow(1 + r, 12) - 1;
+  const pct = (v) => v == null ? "–" : (v * 100).toFixed(1) + "%";
+  const wonRet = c.prize ? annual(chitIRR(chitFlows(c, true))) : null;
+  const pool = c.monthly * c.total, prizeUsed = assumedPrize(c);
+  const totalTxt = ((prizeUsed - pool) / pool * 100).toFixed(1) + "% total";
+  const upcoming = c.prize ? [] : Array.from({ length: Math.min(3, c.total - c.paid) }, (_, j) => c.paid + 1 + j);
+  const whatIf = {};
+  upcoming.forEach(n => { whatIf[n] = annual(chitIRR(chitFlows(c, true, n))); });
+  let best = null;
+  upcoming.forEach(n => { if (whatIf[n] != null && (best == null || whatIf[n] > whatIf[best])) best = n; });
+  const td = (content, s = "") => `<td style="padding:6px 4px;border-bottom:1px solid var(--line);${s}">${content}</td>`;
+  let running = 0;
+  const rows = Array.from({ length: c.total }, (_, k) => {
+    const n = k + 1; running += actual[k].v;
+    const won = c.prize && n === c.wonMonth;
+    const status = won ? "Prize won" : n <= c.paid ? "Paid" : "Due";
+    let ret = "–", rs = "color:var(--muted)";
+    if (won) { ret = pct(wonRet); rs = "color:#16a34a;font-weight:700"; }
+    else if (whatIf[n] !== undefined) { ret = whatIf[n] == null ? totalTxt : pct(whatIf[n]); rs = "color:#2563eb;font-weight:700"; }
+    const bg = n === best ? "background:#eff6ff;" : "";
+    return `<tr>${td(n, bg)}${td(timeOf(c, n), bg)}${td(n <= c.paid ? fmt(-c.monthly) : "–", bg)}${td(won ? fmt(c.prize) : "–", bg)}${td(fmt(running), bg + (running < 0 ? "color:#b91c1c" : "color:#15803d"))}${td(ret, bg + rs)}${td(status, bg + "color:var(--muted)")}</tr>`;
+  }).join("");
+  const bestText = best != null
+    ? `Installment ${best}, month ${timeOf(c, best)}, about ${pct(whatIf[best])} a year`
+    : (c.prize ? `Prize already won at installment ${c.wonMonth}` : (upcoming.length ? `No annual rate for the next installments. Total return if taken: ${totalTxt}` : "No upcoming installment to compare"));
+  return `<div class="card" style="border-color:#2563eb"><div class="muted">Best upcoming installment to take the prize (what-if)</div>
+      <div class="big" style="font-size:18px;color:#2563eb">${bestText}</div></div>
+    <div class="card"><div class="muted">${fmt(c.monthly)} ${periodText(c)} · ${c.paid} of ${c.total} paid</div>
+      <div class="row"><span>Total paid</span><span class="out">${fmt(-totalPaid)}</span></div>
+      <div class="row"><span>Prize received${c.prize ? " (installment " + c.wonMonth + ")" : ""}</span><span class="in">${c.prize ? fmt(c.prize) : "–"}</span></div>
+      <div class="row"><span>Net position so far</span><span class="${net < 0 ? "out" : "in"}">${fmt(net)}</span></div>
+      <div class="row"><b>Your actual return</b><b style="color:${c.prize ? "#16a34a" : "var(--muted)"}">${c.prize ? pct(wonRet) + " a year" : "Not won yet"}</b></div></div>
+    <div class="section-title">Installment table</div>
+    <div class="muted" style="margin-bottom:6px"><span style="color:#16a34a;font-weight:700">Green</span> is your actual return. <span style="color:#2563eb;font-weight:700">Blue</span> is a what-if return for the next 3 installments, if the prize is taken then (shown only while no prize is won). Other rows show a dash.</div>
+    <div class="card" style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:11px">
+      <thead><tr class="muted" style="text-align:left"><th style="padding:6px 4px">No.</th><th style="padding:6px 4px">Month</th><th style="padding:6px 4px">Paid</th><th style="padding:6px 4px">Prize</th><th style="padding:6px 4px">Running</th><th style="padding:6px 4px">Return</th><th style="padding:6px 4px">Status</th></tr></thead>
+      <tbody>${rows}</tbody></table></div>`;
+};
+
+// chit minimum bid, foreman commission, organizer view
+DATA.chits[0].minBid = 1; DATA.chits[0].commPct = 5; DATA.chits[0].bidPct = 36; DATA.chits[0].prize = 7375000;
+DATA.chits[1].minBid = 1; DATA.chits[1].commPct = 5;
+const poolOf = (c) => c.monthly * c.total;
+const commOf = (c) => Math.round(poolOf(c) * (c.commPct || 0) / 100);
+const bidOf = (c) => c.prize ? c.bidPct : Math.max(c.minBid || 1, c.assumedBid ?? 30);
+function assumedPrize(c) {
+  if (c.prize) return c.prize;
+  return Math.round(poolOf(c) * (1 - bidOf(c) / 100)) - commOf(c);
+}
+const chitBreakdown = (idx) => {
+  const c = DATA.chits[Number(idx)]; if (!c) return "";
+  const pool = poolOf(c), bid = bidOf(c), disc = Math.round(pool * bid / 100), comm = commOf(c), prize = c.prize || assumedPrize(c);
+  return `<div class="card"><div class="muted">Auction breakdown · ${c.prize ? "won" : "what-if, assumed bid"}</div>
+    <div class="row"><span>Pool (${c.total} × ${fmt(c.monthly)})</span><span>${fmt(pool)}</span></div>
+    <div class="row"><span>Minimum bid</span><span>${c.minBid}%</span></div>
+    <div class="row"><span>${c.prize ? "Winning bid" : "Assumed bid"}</span><span>${bid}% · ${fmt(disc)} discount</span></div>
+    <div class="row"><span>Foreman commission (${c.commPct}%)</span><span class="out">-${fmt(comm)}</span></div>
+    <div class="row"><b>Prize to winner</b><b class="in">${fmt(prize)}</b></div></div>`;
+};
+const baseChitScreen = screens.chit;
+screens.chit = (idx) => chitBreakdown(idx) + baseChitScreen(idx);
+
+FORMS.deposit = { title: "Chit, PF or deposit", fields: () => `
+  ${F.sel("Type", ["Chit installment","PF contribution","PPF deposit","FD (new)","RD (monthly)"])}
+  ${F.txt("Name", "e.g. Chit group D")}
+  ${F.amt("Amount (₹)")}${F.date()}
+  ${F.sel("Chit installment period", ["Every 1 month","Every 2 months","Every 3 months","Every 4 months","Every 6 months"])}
+  ${F.txt("Minimum bid (%)", "e.g. 1")}
+  ${F.txt("Foreman commission (%)", "e.g. 5, only if you run the chit")}
+  ${F.txt("Interest rate (% a year)", "Leave blank for chit")}
+  ${F.sel("Compounding", ["Quarterly","Monthly","Yearly"])}
+  ${F.txt("Tenure (months)", "e.g. 12")}
+  ${F.accSel("Paid from")}` };
+
+DATA.organized = [{ name: "Family chit (I am the foreman)", members: 20, monthly: 1000000, commPct: 5, minBid: 1, done: 6 }];
+screens.organizer = () => DATA.organized.map(o => {
+  const pool = o.members * o.monthly, comm = Math.round(pool * o.commPct / 100);
+  return `<div class="card"><b>${o.name}</b><div class="muted">${o.members} members · ${fmt(o.monthly)} a month · minimum bid ${o.minBid}%</div>
+    <div class="row"><span>Pool per auction</span><span>${fmt(pool)}</span></div>
+    <div class="row"><span>Commission per auction (${o.commPct}%)</span><span>${fmt(comm)}</span></div>
+    <div class="row"><span>Auctions done</span><span>${o.done} of ${o.members}</span></div>
+    <div class="row"><b>Commission earned so far</b><b class="in">${fmt(comm * o.done)}</b></div>
+    <div class="row"><span>Commission still to come</span><span class="muted">${fmt(comm * (o.members - o.done))}</span></div></div>`;
+}).join("") + `<button class="btn block" onclick="go('form','deposit')">+ Start a chit</button>
+  <div class="muted" style="margin-top:8px">Commission is deducted from the winner's prize at each auction and paid to the foreman.</div>`;
+screens.more = () => {
+  const items = [["Recurring income and expenses","recurring"],["Assets","assets"],["Inventory and real estate","inventory"],["Borrowers and loans","borrowers"],["Pledges","pledges"],["Budgets","budgets"],["Categories","categories"],["Obligations (due dates)","obligations"],["Chit funds","chits"],["Run a chit (foreman)","organizer"],["PF (EPF, PPF, VPF)","pf"],["Trading","trading"],["Business transfers","biz"],["Reminders","reminders"],["Backup and restore","backup"],["Settings","settings"],["Audit log","audit"]];
+  return `<div class="card">${items.map(([t, k]) => `<div class="row" style="cursor:pointer" onclick="go('${k}')"><span>${t}</span><span class="muted">›</span></div>`).join("")}</div>`;
+};
+
+
+// ---------- router ----------
+const TITLES = { home:"Home", accounts:"Accounts", add:"Add", reports:"Reports", more:"More", account:"Account", form:"New entry", report:"Report", assets:"Assets", inventory:"Inventory and real estate", item:"Item", borrowers:"Borrowers and loans", pledges:"Pledges", budgets:"Budgets", categories:"Categories", obligations:"Obligations", chits:"Chit funds", pf:"PF", trading:"Trading", biz:"Business transfers", reminders:"Reminders", backup:"Backup and restore", settings:"Settings", audit:"Audit log", newAccount:"New account" };
+const TABS = ["home","accounts","add","reports","more"];
+let stack = [];
+function go(name, arg) {
+  stack.push({ name, arg });
+  render();
+}
+function current() { return stack[stack.length - 1] || { name: "home" }; }
+function render() {
+  const cur = current();
+  const isTab = TABS.includes(cur.name);
+  const fn = screens[cur.name] || (() => `<div class="empty">Coming soon</div>`);
+  let title = TITLES[cur.name] || cur.name;
+  if (cur.name === "form") title = (FORMS[cur.arg] || {}).title || "New entry";
+  if (cur.name === "account") title = (DATA.accounts.find(a=>a.id===cur.arg)||{}).name || "Account";
+  if (cur.name === "report") title = decodeURIComponent(cur.arg || "Report");
+  if (cur.name === "item") title = decodeURIComponent(cur.arg || "Item");
+  if (cur.name === "assetNew") title = "New " + ((ASSET_TYPES[cur.arg] || {}).label || "asset").toLowerCase();
+  if (cur.name === "asset") title = (DATA.assets.find(a => a.id === cur.arg) || {}).name || "Asset";
+  if (cur.name === "flow") title = cur.arg === "in" ? "Money in" : "Money out";
+  if (cur.name === "recurring") title = "Recurring";
+  if (cur.name === "catEntries") title = decodeURIComponent(cur.arg).split("|")[1] || "Entries";
+  if (cur.name === "catPick") title = cur.arg === "in" ? "Income category" : "Expense category";
+  if (cur.name === "catForm") title = String(cur.arg).split("|")[1] || "Entry";
+  if (cur.name === "borrower") title = (DATA.borrowers[Number(cur.arg)] || {}).name || "Borrower";
+  if (cur.name === "archive") title = "Archive borrower";
+  if (cur.name === "organizer") title = "Run a chit";
+  if (cur.name === "newCat") title = "New category";
+  if (cur.name === "chit") title = (DATA.chits[Number(cur.arg)] || {}).name || "Chit";
+  document.getElementById("title").textContent = title;
+  document.getElementById("back").hidden = isTab;
+  document.getElementById("view").innerHTML = fn(cur.arg);
+  if (typeof initPie === "function") initPie();
+  document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.tab === (isTab ? cur.name : tabOf(cur.name))));
+  document.getElementById("view").scrollTop = 0;
+}
+function tabOf(name) {
+  if (["account","newAccount"].includes(name)) return "accounts";
+  if (["report"].includes(name)) return "reports";
+  if (["form"].includes(name)) return "add";
+  return "more";
+}
+document.getElementById("back").onclick = () => { stack.pop(); if (!stack.length) stack = []; render(); };
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => { stack = [{ name: b.dataset.tab }]; render(); });
+window.go = go;
+stack = [{ name: "home" }];
+render();
+</script>
+</body>
+</html>
