@@ -8,6 +8,7 @@ import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Update
 import androidx.room.PrimaryKey
 import androidx.room.Query
@@ -127,6 +128,34 @@ data class ChitEntity(
     val bidPct: Double?,
     val assumedBid: Double?,
     val createdAt: Long,
+)
+
+@Entity(tableName = "pf_accounts")
+data class PfEntity(
+    @PrimaryKey val id: String,
+    val kind: String,
+    val balanceMinor: Long,
+    val maturity: String,
+    val createdAt: Long,
+)
+
+@Entity(tableName = "trades")
+data class TradeEntity(
+    @PrimaryKey val id: String,
+    val symbol: String,
+    val side: String,
+    val kind: String,
+    val quantity: Double,
+    val priceMinor: Long,
+    val chargesMinor: Long,
+    val tradeDate: String,
+    val createdAt: Long,
+)
+
+@Entity(tableName = "symbol_prices")
+data class SymbolPriceEntity(
+    @PrimaryKey val symbol: String,
+    val priceMinor: Long,
 )
 
 data class AccountWithBalance(
@@ -452,6 +481,56 @@ abstract class ChitDao {
     abstract suspend fun getAll(): List<ChitEntity>
 }
 
+val MIGRATION_6_7 = object : Migration(6, 7) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `pf_accounts` (`id` TEXT NOT NULL, `kind` TEXT NOT NULL, " +
+                "`balanceMinor` INTEGER NOT NULL, `maturity` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, " +
+                "PRIMARY KEY(`id`))",
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `trades` (`id` TEXT NOT NULL, `symbol` TEXT NOT NULL, " +
+                "`side` TEXT NOT NULL, `kind` TEXT NOT NULL, `quantity` REAL NOT NULL, " +
+                "`priceMinor` INTEGER NOT NULL, `chargesMinor` INTEGER NOT NULL, " +
+                "`tradeDate` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `symbol_prices` (`symbol` TEXT NOT NULL, " +
+                "`priceMinor` INTEGER NOT NULL, PRIMARY KEY(`symbol`))",
+        )
+    }
+}
+
+@Dao
+abstract class PfDao {
+    @Insert
+    abstract suspend fun insert(account: PfEntity)
+
+    @Update
+    abstract suspend fun update(account: PfEntity)
+
+    @Query("SELECT * FROM pf_accounts ORDER BY createdAt")
+    abstract suspend fun getAll(): List<PfEntity>
+}
+
+@Dao
+abstract class TradeDao {
+    @Insert
+    abstract suspend fun insert(trade: TradeEntity)
+
+    @Query("SELECT * FROM trades ORDER BY tradeDate DESC, createdAt DESC")
+    abstract suspend fun getAll(): List<TradeEntity>
+}
+
+@Dao
+abstract class SymbolPriceDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract suspend fun upsert(price: SymbolPriceEntity)
+
+    @Query("SELECT * FROM symbol_prices")
+    abstract suspend fun getAll(): List<SymbolPriceEntity>
+}
+
 @Database(
     entities = [
         AccountEntity::class,
@@ -463,8 +542,11 @@ abstract class ChitDao {
         BorrowerEntity::class,
         LoanEntity::class,
         ChitEntity::class,
+        PfEntity::class,
+        TradeEntity::class,
+        SymbolPriceEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = false,
 )
 abstract class LedgerDatabase : RoomDatabase() {
@@ -482,6 +564,12 @@ abstract class LedgerDatabase : RoomDatabase() {
 
     abstract fun chitDao(): ChitDao
 
+    abstract fun pfDao(): PfDao
+
+    abstract fun tradeDao(): TradeDao
+
+    abstract fun symbolPriceDao(): SymbolPriceDao
+
     companion object {
         fun open(context: Context, passphrase: ByteArray): LedgerDatabase {
             System.loadLibrary("sqlcipher")
@@ -491,7 +579,7 @@ abstract class LedgerDatabase : RoomDatabase() {
                 "account-book.db",
             )
                 .openHelperFactory(SupportOpenHelperFactory(passphrase))
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                 .build()
         }
     }

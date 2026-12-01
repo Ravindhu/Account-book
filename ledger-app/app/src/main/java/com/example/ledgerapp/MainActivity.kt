@@ -87,6 +87,9 @@ import com.example.ledgerapp.data.PledgeEntity
 import com.example.ledgerapp.data.BorrowerEntity
 import com.example.ledgerapp.data.LoanEntity
 import com.example.ledgerapp.data.ChitEntity
+import com.example.ledgerapp.data.PfEntity
+import com.example.ledgerapp.data.SymbolPriceEntity
+import com.example.ledgerapp.data.TradeEntity
 
 import com.example.ledgerapp.borrowers.repaymentOutstanding
 import com.example.ledgerapp.assets.parseRupees
@@ -113,6 +116,9 @@ class MainActivity : FragmentActivity() {
     private val borrowers = mutableStateListOf<BorrowerEntity>()
     private val loans = mutableStateListOf<LoanEntity>()
     private val chits = mutableStateListOf<ChitEntity>()
+    private val pfAccounts = mutableStateListOf<PfEntity>()
+    private val trades = mutableStateListOf<TradeEntity>()
+    private val prices = mutableStateListOf<SymbolPriceEntity>()
     private var netWorth by mutableStateOf(0L)
     private var isLoading by mutableStateOf(true)
     private var storageError by mutableStateOf<String?>(null)
@@ -157,6 +163,13 @@ class MainActivity : FragmentActivity() {
                     onSaveChit = ::saveChit,
                     onMarkChitPaid = ::markChitPaid,
                     onRecordPrize = ::recordChitPrize,
+                    pfAccounts = pfAccounts,
+                    onSavePf = ::savePf,
+                    onAdjustPf = ::adjustPf,
+                    trades = trades,
+                    prices = prices,
+                    onSaveTrade = ::saveTrade,
+                    onSetPrice = ::setPrice,
                     onSaveInventory = ::saveInventory,
                     onSavePledge = ::savePledge,
                     onAuthenticate = ::requireUnlock,
@@ -535,6 +548,96 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    private fun savePf(values: Map<String, String>) {
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    database.pfDao().insert(
+                        PfEntity(
+                            id = UUID.randomUUID().toString(),
+                            kind = values["kind"].orEmpty(),
+                            balanceMinor = parseRupees(values["balance"]),
+                            maturity = values["maturity"].orEmpty(),
+                            createdAt = System.currentTimeMillis(),
+                        ),
+                    )
+                }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not save PF account", error)
+                Toast.makeText(this@MainActivity, "The PF account could not be saved.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun adjustPf(id: String, amountText: String, withdraw: Boolean) {
+        val account = pfAccounts.firstOrNull { it.id == id } ?: return
+        val amount = parseRupees(amountText)
+        if (amount <= 0L) {
+            Toast.makeText(this, "Enter the amount.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (withdraw && amount > account.balanceMinor) {
+            Toast.makeText(this, "Withdrawal is more than the balance.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val newBalance = if (withdraw) account.balanceMinor - amount else account.balanceMinor + amount
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) { database.pfDao().update(account.copy(balanceMinor = newBalance)) }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not update PF account", error)
+                Toast.makeText(this@MainActivity, "The change could not be saved.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun saveTrade(values: Map<String, String>) {
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    database.tradeDao().insert(
+                        TradeEntity(
+                            id = UUID.randomUUID().toString(),
+                            symbol = values["symbol"].orEmpty().trim(),
+                            side = if (values["side"] == "Sell") "SELL" else "BUY",
+                            kind = values["kind"].orEmpty(),
+                            quantity = values["quantity"]?.toDoubleOrNull() ?: 0.0,
+                            priceMinor = parseRupees(values["price"]),
+                            chargesMinor = parseRupees(values["charges"]),
+                            tradeDate = values["date"].orEmpty().ifBlank { LocalDate.now().toString() },
+                            createdAt = System.currentTimeMillis(),
+                        ),
+                    )
+                }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not save trade", error)
+                Toast.makeText(this@MainActivity, "The trade could not be saved.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun setPrice(symbol: String, priceText: String) {
+        val price = parseRupees(priceText)
+        if (price <= 0L) {
+            Toast.makeText(this, "Enter the price now.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    database.symbolPriceDao().upsert(SymbolPriceEntity(symbol = symbol, priceMinor = price))
+                }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not save price", error)
+                Toast.makeText(this@MainActivity, "The price could not be saved.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     private suspend fun loadAccounts() {
         try {
             val (loadedAccounts, loadedEntries, foreign) = withContext(Dispatchers.IO) {
@@ -567,6 +670,15 @@ class MainActivity : FragmentActivity() {
             val loadedChits = withContext(Dispatchers.IO) { database.chitDao().getAll() }
             chits.clear()
             chits.addAll(loadedChits)
+            val loadedPf = withContext(Dispatchers.IO) { database.pfDao().getAll() }
+            val loadedTrades = withContext(Dispatchers.IO) { database.tradeDao().getAll() }
+            val loadedPrices = withContext(Dispatchers.IO) { database.symbolPriceDao().getAll() }
+            pfAccounts.clear()
+            pfAccounts.addAll(loadedPf)
+            trades.clear()
+            trades.addAll(loadedTrades)
+            prices.clear()
+            prices.addAll(loadedPrices)
             netWorth = netWorthMinor(loadedAccounts, foreign)
             storageError = null
         } catch (error: SQLException) {
@@ -697,6 +809,13 @@ private fun AccountBookScreen(
     onSaveChit: (Map<String, String>) -> Unit,
     onMarkChitPaid: (String) -> Unit,
     onRecordPrize: (String, Map<String, String>) -> Unit,
+    pfAccounts: List<PfEntity>,
+    onSavePf: (Map<String, String>) -> Unit,
+    onAdjustPf: (String, String, Boolean) -> Unit,
+    trades: List<TradeEntity>,
+    prices: List<SymbolPriceEntity>,
+    onSaveTrade: (Map<String, String>) -> Unit,
+    onSetPrice: (String, String) -> Unit,
 ) {
     when {
         locked -> LockScreen(message = lockMessage, onAuthenticate = onAuthenticate)
@@ -729,6 +848,13 @@ private fun AccountBookScreen(
             onSaveChit = onSaveChit,
             onMarkChitPaid = onMarkChitPaid,
             onRecordPrize = onRecordPrize,
+            pfAccounts = pfAccounts,
+            onSavePf = onSavePf,
+            onAdjustPf = onAdjustPf,
+            trades = trades,
+            prices = prices,
+            onSaveTrade = onSaveTrade,
+            onSetPrice = onSetPrice,
             accountsContent = {
                 AccountsScreen(accounts = accounts, onSaveAccount = onSaveAccount)
             },

@@ -29,6 +29,10 @@ import com.example.ledgerapp.assets.AssetType
 import com.example.ledgerapp.data.AccountWithBalance
 import com.example.ledgerapp.data.AssetEntity
 import com.example.ledgerapp.data.ChitEntity
+import com.example.ledgerapp.data.PfEntity
+import com.example.ledgerapp.data.SymbolPriceEntity
+import com.example.ledgerapp.data.TradeEntity
+import com.example.ledgerapp.trading.holdingsOf
 import com.example.ledgerapp.data.LoanEntity
 import com.example.ledgerapp.data.BorrowerEntity
 import com.example.ledgerapp.borrowers.borrowerRows
@@ -64,6 +68,10 @@ sealed class Route {
     data object ChitNew : Route()
     data class ChitDetail(val id: String) : Route()
     data class ChitPrize(val id: String) : Route()
+    data object Pf : Route()
+    data object PfNew : Route()
+    data object Trading : Route()
+    data object TradeNew : Route()
 }
 
 enum class AppTab(val label: String, val glyph: String) {
@@ -105,6 +113,13 @@ fun AppShell(
     onReopen: (String) -> Unit,
     chits: List<ChitEntity>,
     onSaveChit: (Map<String, String>) -> Unit,
+    pfAccounts: List<PfEntity>,
+    onSavePf: (Map<String, String>) -> Unit,
+    onAdjustPf: (String, String, Boolean) -> Unit,
+    trades: List<TradeEntity>,
+    prices: List<SymbolPriceEntity>,
+    onSaveTrade: (Map<String, String>) -> Unit,
+    onSetPrice: (String, String) -> Unit,
     onMarkChitPaid: (String) -> Unit,
     onRecordPrize: (String, Map<String, String>) -> Unit,
     onSaveInventory: (InventoryKind, String, Map<String, String>) -> Unit,
@@ -162,6 +177,8 @@ fun AppShell(
                         onPledges = { route = Route.Pledges },
                         onBorrowers = { route = Route.Borrowers },
                         onChits = { route = Route.Chits },
+                        onPf = { route = Route.Pf },
+                        onTrading = { route = Route.Trading },
                         onComing = { title, body -> route = Route.Coming(title, body) },
                     )
                 }
@@ -352,6 +369,33 @@ fun AppShell(
                         )
                     }
                 }
+                Route.Pf -> PfScreen(
+                    accounts = pfAccounts,
+                    onAdd = { route = Route.PfNew },
+                    onAdjust = onAdjustPf,
+                    onBack = { route = Route.Tabs },
+                )
+                Route.PfNew -> PfFormScreen(
+                    onBack = { route = Route.Pf },
+                    onSave = { values ->
+                        onSavePf(values)
+                        route = Route.Pf
+                    },
+                )
+                Route.Trading -> TradingScreen(
+                    holdings = holdingsOf(trades, prices.associate { it.symbol to it.priceMinor }),
+                    trades = trades,
+                    onSetPrice = onSetPrice,
+                    onRecordTrade = { route = Route.TradeNew },
+                    onBack = { route = Route.Tabs },
+                )
+                Route.TradeNew -> TradeFormScreen(
+                    onBack = { route = Route.Trading },
+                    onSave = { values ->
+                        onSaveTrade(values)
+                        route = Route.Trading
+                    },
+                )
                 is Route.Coming -> ComingScreen(
                     title = current.title,
                     body = current.body,
@@ -392,6 +436,8 @@ fun MoreScreen(
     onPledges: () -> Unit,
     onBorrowers: () -> Unit,
     onChits: () -> Unit,
+    onPf: () -> Unit,
+    onTrading: () -> Unit,
     onComing: (String, String) -> Unit,
 ) {
     Column(
@@ -402,7 +448,7 @@ fun MoreScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("More", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-        LinkList(listOf("Assets" to onAssets, "Inventory and real estate" to onInventory, "Pledges" to onPledges, "Borrowers and loans" to onBorrowers, "Chit funds" to onChits))
+        LinkList(listOf("Assets" to onAssets, "Inventory and real estate" to onInventory, "Pledges" to onPledges, "Borrowers and loans" to onBorrowers, "Chit funds" to onChits, "PF (EPF, PPF, VPF)" to onPf, "Trading" to onTrading))
         LinkList(
             COMING_MORE.map { title ->
                 title to { onComing(title, "This section is not in this build yet.") }
