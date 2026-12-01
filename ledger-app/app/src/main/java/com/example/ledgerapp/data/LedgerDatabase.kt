@@ -158,6 +158,24 @@ data class SymbolPriceEntity(
     val priceMinor: Long,
 )
 
+@Entity(tableName = "business_transfers")
+data class BusinessTransferEntity(
+    @PrimaryKey val id: String,
+    val toName: String,
+    val amountMinor: Long,
+    val transferDate: String,
+    val createdAt: Long,
+)
+
+@Entity(tableName = "business_valuations")
+data class BusinessValuationEntity(
+    @PrimaryKey val id: String,
+    val amountMinor: Long,
+    val valuationDate: String,
+    val source: String,
+    val createdAt: Long,
+)
+
 data class AccountWithBalance(
     @Embedded val account: AccountEntity,
     val balanceMinor: Long,
@@ -531,6 +549,36 @@ abstract class SymbolPriceDao {
     abstract suspend fun getAll(): List<SymbolPriceEntity>
 }
 
+val MIGRATION_7_8 = object : Migration(7, 8) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `business_transfers` (`id` TEXT NOT NULL, `toName` TEXT NOT NULL, " +
+                "`amountMinor` INTEGER NOT NULL, `transferDate` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, " +
+                "PRIMARY KEY(`id`))",
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `business_valuations` (`id` TEXT NOT NULL, " +
+                "`amountMinor` INTEGER NOT NULL, `valuationDate` TEXT NOT NULL, `source` TEXT NOT NULL, " +
+                "`createdAt` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        )
+    }
+}
+
+@Dao
+abstract class BusinessDao {
+    @Insert
+    abstract suspend fun insertTransfer(transfer: BusinessTransferEntity)
+
+    @Query("SELECT * FROM business_transfers ORDER BY transferDate DESC, createdAt DESC")
+    abstract suspend fun getTransfers(): List<BusinessTransferEntity>
+
+    @Insert
+    abstract suspend fun insertValuation(valuation: BusinessValuationEntity)
+
+    @Query("SELECT * FROM business_valuations ORDER BY valuationDate DESC, createdAt DESC")
+    abstract suspend fun getValuations(): List<BusinessValuationEntity>
+}
+
 @Database(
     entities = [
         AccountEntity::class,
@@ -545,8 +593,10 @@ abstract class SymbolPriceDao {
         PfEntity::class,
         TradeEntity::class,
         SymbolPriceEntity::class,
+        BusinessTransferEntity::class,
+        BusinessValuationEntity::class,
     ],
-    version = 7,
+    version = 8,
     exportSchema = false,
 )
 abstract class LedgerDatabase : RoomDatabase() {
@@ -570,6 +620,8 @@ abstract class LedgerDatabase : RoomDatabase() {
 
     abstract fun symbolPriceDao(): SymbolPriceDao
 
+    abstract fun businessDao(): BusinessDao
+
     companion object {
         fun open(context: Context, passphrase: ByteArray): LedgerDatabase {
             System.loadLibrary("sqlcipher")
@@ -579,7 +631,7 @@ abstract class LedgerDatabase : RoomDatabase() {
                 "account-book.db",
             )
                 .openHelperFactory(SupportOpenHelperFactory(passphrase))
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
                 .build()
         }
     }

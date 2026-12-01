@@ -90,6 +90,9 @@ import com.example.ledgerapp.data.ChitEntity
 import com.example.ledgerapp.data.PfEntity
 import com.example.ledgerapp.data.SymbolPriceEntity
 import com.example.ledgerapp.data.TradeEntity
+import com.example.ledgerapp.data.BusinessTransferEntity
+import com.example.ledgerapp.data.BusinessValuationEntity
+import com.example.ledgerapp.business.summarizeBusiness
 
 import com.example.ledgerapp.borrowers.repaymentOutstanding
 import com.example.ledgerapp.assets.parseRupees
@@ -119,6 +122,8 @@ class MainActivity : FragmentActivity() {
     private val pfAccounts = mutableStateListOf<PfEntity>()
     private val trades = mutableStateListOf<TradeEntity>()
     private val prices = mutableStateListOf<SymbolPriceEntity>()
+    private val bizTransfers = mutableStateListOf<BusinessTransferEntity>()
+    private val bizValuations = mutableStateListOf<BusinessValuationEntity>()
     private var netWorth by mutableStateOf(0L)
     private var isLoading by mutableStateOf(true)
     private var storageError by mutableStateOf<String?>(null)
@@ -170,6 +175,10 @@ class MainActivity : FragmentActivity() {
                     prices = prices,
                     onSaveTrade = ::saveTrade,
                     onSetPrice = ::setPrice,
+                    bizTransfers = bizTransfers,
+                    bizValuations = bizValuations,
+                    onSaveTransfer = ::saveTransfer,
+                    onSaveValuation = ::saveValuation,
                     onSaveInventory = ::saveInventory,
                     onSavePledge = ::savePledge,
                     onAuthenticate = ::requireUnlock,
@@ -638,6 +647,50 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    private fun saveTransfer(values: Map<String, String>) {
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    database.businessDao().insertTransfer(
+                        BusinessTransferEntity(
+                            id = UUID.randomUUID().toString(),
+                            toName = values["to"].orEmpty().trim(),
+                            amountMinor = parseRupees(values["amount"]),
+                            transferDate = values["date"].orEmpty().ifBlank { LocalDate.now().toString() },
+                            createdAt = System.currentTimeMillis(),
+                        ),
+                    )
+                }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not save business transfer", error)
+                Toast.makeText(this@MainActivity, "The transfer could not be saved.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun saveValuation(values: Map<String, String>) {
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    database.businessDao().insertValuation(
+                        BusinessValuationEntity(
+                            id = UUID.randomUUID().toString(),
+                            amountMinor = parseRupees(values["amount"]),
+                            valuationDate = values["date"].orEmpty().ifBlank { LocalDate.now().toString() },
+                            source = values["source"].orEmpty().trim(),
+                            createdAt = System.currentTimeMillis(),
+                        ),
+                    )
+                }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not save valuation", error)
+                Toast.makeText(this@MainActivity, "The valuation could not be saved.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     private suspend fun loadAccounts() {
         try {
             val (loadedAccounts, loadedEntries, foreign) = withContext(Dispatchers.IO) {
@@ -679,7 +732,14 @@ class MainActivity : FragmentActivity() {
             trades.addAll(loadedTrades)
             prices.clear()
             prices.addAll(loadedPrices)
-            netWorth = netWorthMinor(loadedAccounts, foreign)
+            val loadedBizTransfers = withContext(Dispatchers.IO) { database.businessDao().getTransfers() }
+            val loadedBizValuations = withContext(Dispatchers.IO) { database.businessDao().getValuations() }
+            bizTransfers.clear()
+            bizTransfers.addAll(loadedBizTransfers)
+            bizValuations.clear()
+            bizValuations.addAll(loadedBizValuations)
+            netWorth = netWorthMinor(loadedAccounts, foreign) +
+                summarizeBusiness(loadedBizTransfers, loadedBizValuations).valueMinor
             storageError = null
         } catch (error: SQLException) {
             Log.e(TAG, "Could not load accounts", error)
@@ -816,6 +876,10 @@ private fun AccountBookScreen(
     prices: List<SymbolPriceEntity>,
     onSaveTrade: (Map<String, String>) -> Unit,
     onSetPrice: (String, String) -> Unit,
+    bizTransfers: List<BusinessTransferEntity>,
+    bizValuations: List<BusinessValuationEntity>,
+    onSaveTransfer: (Map<String, String>) -> Unit,
+    onSaveValuation: (Map<String, String>) -> Unit,
 ) {
     when {
         locked -> LockScreen(message = lockMessage, onAuthenticate = onAuthenticate)
@@ -855,6 +919,10 @@ private fun AccountBookScreen(
             prices = prices,
             onSaveTrade = onSaveTrade,
             onSetPrice = onSetPrice,
+            bizTransfers = bizTransfers,
+            bizValuations = bizValuations,
+            onSaveTransfer = onSaveTransfer,
+            onSaveValuation = onSaveValuation,
             accountsContent = {
                 AccountsScreen(accounts = accounts, onSaveAccount = onSaveAccount)
             },

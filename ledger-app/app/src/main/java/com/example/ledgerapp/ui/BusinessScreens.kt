@@ -1,0 +1,129 @@
+package com.example.ledgerapp.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.ledgerapp.assets.AssetField
+import com.example.ledgerapp.assets.parseRupees
+import com.example.ledgerapp.business.BusinessSummary
+import com.example.ledgerapp.data.BusinessTransferEntity
+import com.example.ledgerapp.data.BusinessValuationEntity
+
+private val TRANSFER_FIELDS = listOf(
+    AssetField("to", FormField(FieldKind.TEXT, "Sent to", "e.g. My service business")),
+    AssetField("amount", FormField(FieldKind.AMOUNT, "Amount (₹)")),
+    AssetField("date", FormField(FieldKind.DATE, "Transfer date")),
+)
+
+private val VALUATION_FIELDS = listOf(
+    AssetField("amount", FormField(FieldKind.AMOUNT, "New value (₹)")),
+    AssetField("date", FormField(FieldKind.DATE, "Valuation date")),
+    AssetField("source", FormField(FieldKind.TEXT, "Source", "e.g. CA estimate, registrar rate")),
+)
+
+@Composable
+fun BusinessScreen(
+    summary: BusinessSummary,
+    transfers: List<BusinessTransferEntity>,
+    valuations: List<BusinessValuationEntity>,
+    onAddTransfer: () -> Unit,
+    onAddValuation: () -> Unit,
+    onBack: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        ScreenHeader("Business", onBack)
+        AppCard {
+            MutedText("Net total, business")
+            Text(formatInr(summary.valueMinor), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+            MutedText(if (summary.latestValuation == null) "At cost until a valuation is entered" else "Latest valuation")
+        }
+        AppCard {
+            Row(horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Money sent to business")
+                Text(formatInr(summary.costMinor))
+            }
+            Row(horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Latest valuation")
+                Text(summary.latestValuation?.let { formatInr(it.amountMinor) } ?: "None")
+            }
+        }
+        Text("Transfers", fontWeight = FontWeight.SemiBold)
+        AppCard {
+            if (transfers.isEmpty()) MutedText("No transfers recorded.")
+            transfers.forEach { t ->
+                Row(horizontalArrangement = Arrangement.SpaceBetween) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(t.toName, fontWeight = FontWeight.SemiBold)
+                        MutedText(t.transferDate)
+                    }
+                    Text(formatInr(t.amountMinor))
+                }
+            }
+        }
+        if (valuations.isNotEmpty()) {
+            Text("Valuations", fontWeight = FontWeight.SemiBold)
+            AppCard {
+                valuations.forEach { v ->
+                    Row(horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(v.source.ifBlank { "Valuation" }, fontWeight = FontWeight.SemiBold)
+                            MutedText(v.valuationDate)
+                        }
+                        Text(formatInr(v.amountMinor))
+                    }
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedButton(onClick = onAddValuation, modifier = Modifier.weight(1f)) { Text("+ Add valuation") }
+            Button(onClick = onAddTransfer, modifier = Modifier.weight(1f)) { Text("+ Transfer") }
+        }
+    }
+}
+
+@Composable
+fun TransferFormScreen(onBack: () -> Unit, onSave: (Map<String, String>) -> Unit) {
+    SimpleForm(
+        title = "Transfer to business",
+        fields = TRANSFER_FIELDS,
+        onBack = onBack,
+        validate = { v ->
+            when {
+                v["to"].orEmpty().isBlank() -> "Enter where the money went."
+                parseRupees(v["amount"]) <= 0L -> "Enter the amount."
+                else -> null
+            }
+        },
+        onSave = onSave,
+    )
+}
+
+@Composable
+fun ValuationFormScreen(onBack: () -> Unit, onSave: (Map<String, String>) -> Unit) {
+    SimpleForm(
+        title = "Business valuation",
+        fields = VALUATION_FIELDS,
+        onBack = onBack,
+        validate = { v -> if (parseRupees(v["amount"]) <= 0L) "Enter the new value." else null },
+        onSave = onSave,
+    )
+}

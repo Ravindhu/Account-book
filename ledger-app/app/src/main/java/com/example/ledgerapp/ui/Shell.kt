@@ -29,6 +29,9 @@ import com.example.ledgerapp.assets.AssetType
 import com.example.ledgerapp.data.AccountWithBalance
 import com.example.ledgerapp.data.AssetEntity
 import com.example.ledgerapp.data.ChitEntity
+import com.example.ledgerapp.data.BusinessTransferEntity
+import com.example.ledgerapp.data.BusinessValuationEntity
+import com.example.ledgerapp.business.summarizeBusiness
 import com.example.ledgerapp.data.PfEntity
 import com.example.ledgerapp.data.SymbolPriceEntity
 import com.example.ledgerapp.data.TradeEntity
@@ -72,6 +75,9 @@ sealed class Route {
     data object PfNew : Route()
     data object Trading : Route()
     data object TradeNew : Route()
+    data object Business : Route()
+    data object BusinessTransferNew : Route()
+    data object BusinessValuationNew : Route()
 }
 
 enum class AppTab(val label: String, val glyph: String) {
@@ -120,6 +126,10 @@ fun AppShell(
     prices: List<SymbolPriceEntity>,
     onSaveTrade: (Map<String, String>) -> Unit,
     onSetPrice: (String, String) -> Unit,
+    bizTransfers: List<BusinessTransferEntity>,
+    bizValuations: List<BusinessValuationEntity>,
+    onSaveTransfer: (Map<String, String>) -> Unit,
+    onSaveValuation: (Map<String, String>) -> Unit,
     onMarkChitPaid: (String) -> Unit,
     onRecordPrize: (String, Map<String, String>) -> Unit,
     onSaveInventory: (InventoryKind, String, Map<String, String>) -> Unit,
@@ -179,6 +189,7 @@ fun AppShell(
                         onChits = { route = Route.Chits },
                         onPf = { route = Route.Pf },
                         onTrading = { route = Route.Trading },
+                        onBusiness = { route = Route.Business },
                         onComing = { title, body -> route = Route.Coming(title, body) },
                     )
                 }
@@ -396,6 +407,28 @@ fun AppShell(
                         route = Route.Trading
                     },
                 )
+                Route.Business -> BusinessScreen(
+                    summary = summarizeBusiness(bizTransfers, bizValuations),
+                    transfers = bizTransfers,
+                    valuations = bizValuations,
+                    onAddTransfer = { route = Route.BusinessTransferNew },
+                    onAddValuation = { route = Route.BusinessValuationNew },
+                    onBack = { route = Route.Tabs },
+                )
+                Route.BusinessTransferNew -> TransferFormScreen(
+                    onBack = { route = Route.Business },
+                    onSave = { values ->
+                        onSaveTransfer(values)
+                        route = Route.Business
+                    },
+                )
+                Route.BusinessValuationNew -> ValuationFormScreen(
+                    onBack = { route = Route.Business },
+                    onSave = { values ->
+                        onSaveValuation(values)
+                        route = Route.Business
+                    },
+                )
                 is Route.Coming -> ComingScreen(
                     title = current.title,
                     body = current.body,
@@ -438,6 +471,7 @@ fun MoreScreen(
     onChits: () -> Unit,
     onPf: () -> Unit,
     onTrading: () -> Unit,
+    onBusiness: () -> Unit,
     onComing: (String, String) -> Unit,
 ) {
     Column(
@@ -448,7 +482,7 @@ fun MoreScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("More", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-        LinkList(listOf("Assets" to onAssets, "Inventory and real estate" to onInventory, "Pledges" to onPledges, "Borrowers and loans" to onBorrowers, "Chit funds" to onChits, "PF (EPF, PPF, VPF)" to onPf, "Trading" to onTrading))
+        LinkList(listOf("Assets" to onAssets, "Inventory and real estate" to onInventory, "Pledges" to onPledges, "Borrowers and loans" to onBorrowers, "Chit funds" to onChits, "PF (EPF, PPF, VPF)" to onPf, "Trading" to onTrading, "Business transfers" to onBusiness))
         LinkList(
             COMING_MORE.map { title ->
                 title to { onComing(title, "This section is not in this build yet.") }
