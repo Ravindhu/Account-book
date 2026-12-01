@@ -1,6 +1,16 @@
 package com.example.ledgerapp
 
 import android.database.SQLException
+import android.net.Uri
+import androidx.activity.result.contract.ActivityResultContracts
+import com.example.ledgerapp.backup.BackupCrypto
+import com.example.ledgerapp.backup.BackupData
+import com.example.ledgerapp.backup.BackupException
+import com.example.ledgerapp.backup.RestorePreview
+import com.example.ledgerapp.ui.BackupUi
+import org.json.JSONException
+import org.json.JSONObject
+import java.io.IOException
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.compose.setContent
@@ -135,6 +145,22 @@ class MainActivity : FragmentActivity() {
     private val bizValuations = mutableStateListOf<BusinessValuationEntity>()
     private val recurring = mutableStateListOf<RecurringEntity>()
     private val budgets = mutableStateListOf<BudgetEntity>()
+    private var pendingBackupPassword: String? = null
+    private val restoreFileState = mutableStateOf<ByteArray?>(null)
+    private val restorePreviewState = mutableStateOf<RestorePreview?>(null)
+    private val createBackupLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream"),
+    ) { uri ->
+        val password = pendingBackupPassword
+        pendingBackupPassword = null
+        if (uri != null && password != null) writeEncryptedBackup(uri, password)
+    }
+    private val exportCsvLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip"),
+    ) { uri -> if (uri != null) writeCsvZip(uri) }
+    private val openRestoreLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri -> if (uri != null) readRestoreFile(uri) }
     private val obligations = mutableStateListOf<ObligationEntity>()
     private var netWorth by mutableStateOf(0L)
     private var isLoading by mutableStateOf(true)
@@ -200,6 +226,16 @@ class MainActivity : FragmentActivity() {
                     onSaveObligation = ::saveObligation,
                     onPayObligation = ::payObligation,
                     onSkipObligation = ::skipObligation,
+                    backup = BackupUi(
+                        hasRestoreFile = restoreFileState.value != null,
+                        restorePreview = restorePreviewState.value,
+                        onCreate = ::startBackup,
+                        onExportCsv = ::startCsvExport,
+                        onPickRestoreFile = ::pickRestoreFile,
+                        onUnlockRestore = ::unlockRestore,
+                        onConfirmRestore = ::confirmRestore,
+                        onCancelRestore = ::cancelRestore,
+                    ),
                     onSaveInventory = ::saveInventory,
                     onSavePledge = ::savePledge,
                     onAuthenticate = ::requireUnlock,
@@ -929,6 +965,117 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    private fun startBackup(password: String) {
+        pendingBackupPassword = password
+        createBackupLauncher.launch("ledger-backup-${LocalDate.now()}.abkp")
+    }
+
+    private fun writeEncryptedBackup(uri: Uri, password: String) {
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val json = BackupData.exportJson(database.openHelper.writableDatabase)
+                    val bytes = BackupCrypto.encrypt(json.toString().toByteArray(Charsets.UTF_8), password)
+                    contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                        ?: throw IOException("Cannot write the backup file.")
+                }
+                Toast.makeText(this@MainActivity, "Backup saved.", Toast.LENGTH_SHORT).show()
+            } catch (error: IOException) {
+                Log.e(TAG, "Could not write backup", error)
+                Toast.makeText(this@MainActivity, "The backup could not be saved.", Toast.LENGTH_LONG).show()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not read data for backup", error)
+                Toast.makeText(this@MainActivity, "The backup could not be saved.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun startCsvExport() {
+        exportCsvLauncher.launch("ledger-tables-${LocalDate.now()}.zip")
+    }
+
+    private fun writeCsvZip(uri: Uri) {
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    contentResolver.openOutputStream(uri)?.use { out ->
+                        BackupData.exportCsvZip(database.openHelper.writableDatabase, out)
+                    } ?: throw IOException("Cannot write the CSV file.")
+                }
+                Toast.makeText(this@MainActivity, "CSV exported.", Toast.LENGTH_SHORT).show()
+            } catch (error: IOException) {
+                Log.e(TAG, "Could not export CSV", error)
+                Toast.makeText(this@MainActivity, "The CSV could not be exported.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun pickRestoreFile() {
+        openRestoreLauncher.launch(arrayOf("*/*"))
+    }
+
+    private fun readRestoreFile(uri: Uri) {
+        lifecycleScope.launch {
+            try {
+                val bytes = withContext(Dispatchers.IO) {
+                    contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                        ?: throw IOException("Cannot read the backup file.")
+                }
+                restoreFileState.value = bytes
+                restorePreviewState.value = null
+            } catch (error: IOException) {
+                Log.e(TAG, "Could not read backup file", error)
+                Toast.makeText(this@MainActivity, "The backup file could not be read.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun unlockRestore(password: String) {
+        val bytes = restoreFileState.value ?: return
+        lifecycleScope.launch {
+            try {
+                val preview = withContext(Dispatchers.IO) {
+                    val plain = BackupCrypto.decrypt(bytes, password)
+                    val json = JSONObject(String(plain, Charsets.UTF_8))
+                    BackupData.preview(database.openHelper.writableDatabase, json)
+                }
+                restorePreviewState.value = preview
+            } catch (error: BackupException) {
+                Toast.makeText(this@MainActivity, error.message ?: "The backup cannot be opened.", Toast.LENGTH_LONG).show()
+            } catch (error: JSONException) {
+                Log.e(TAG, "Backup content is damaged", error)
+                Toast.makeText(this@MainActivity, "This backup is damaged.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** Replaces all data in one transaction. If anything fails, the current data is kept. */
+    private fun confirmRestore() {
+        val preview = restorePreviewState.value ?: return
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    BackupData.restore(database.openHelper.writableDatabase, preview.json)
+                }
+                restoreFileState.value = null
+                restorePreviewState.value = null
+                loadAccounts()
+                Toast.makeText(this@MainActivity, "Backup restored.", Toast.LENGTH_SHORT).show()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Restore failed", error)
+                Toast.makeText(this@MainActivity, "The backup could not be restored. Your data was not changed.", Toast.LENGTH_LONG).show()
+            } catch (error: JSONException) {
+                Log.e(TAG, "Restore failed on damaged backup", error)
+                Toast.makeText(this@MainActivity, "The backup could not be restored. Your data was not changed.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun cancelRestore() {
+        restoreFileState.value = null
+        restorePreviewState.value = null
+    }
+
     private suspend fun loadAccounts() {
         try {
             val (loadedAccounts, loadedEntries, foreign) = withContext(Dispatchers.IO) {
@@ -1136,6 +1283,7 @@ private fun AccountBookScreen(
     onSaveObligation: (ObligationDraft) -> Unit,
     onPayObligation: (ObligationEntity) -> Unit,
     onSkipObligation: (ObligationEntity, String) -> Unit,
+    backup: BackupUi,
 ) {
     when {
         locked -> LockScreen(message = lockMessage, onAuthenticate = onAuthenticate)
@@ -1188,6 +1336,7 @@ private fun AccountBookScreen(
             onSaveObligation = onSaveObligation,
             onPayObligation = onPayObligation,
             onSkipObligation = onSkipObligation,
+            backup = backup,
             accountsContent = {
                 AccountsScreen(accounts = accounts, onSaveAccount = onSaveAccount)
             },

@@ -96,6 +96,7 @@ sealed class Route {
     data object Obligations : Route()
     data object ObligationNew : Route()
     data object Reminders : Route()
+    data object Backup : Route()
 }
 
 enum class AppTab(val label: String, val glyph: String) {
@@ -107,7 +108,7 @@ enum class AppTab(val label: String, val glyph: String) {
 }
 
 val COMING_REPORTS = listOf("Net worth history", "Asset summary", "Yearly summary")
-val COMING_MORE = listOf("Backup", "Settings")
+val COMING_MORE = listOf("Settings")
 
 @Composable
 fun ScreenHeader(title: String, onBack: () -> Unit) {
@@ -157,6 +158,7 @@ fun AppShell(
     onSaveObligation: (ObligationDraft) -> Unit,
     onPayObligation: (ObligationEntity) -> Unit,
     onSkipObligation: (ObligationEntity, String) -> Unit,
+    backup: BackupUi,
     onMarkChitPaid: (String) -> Unit,
     onRecordPrize: (String, Map<String, String>) -> Unit,
     onSaveInventory: (InventoryKind, String, Map<String, String>) -> Unit,
@@ -237,6 +239,7 @@ fun AppShell(
                         onBudgets = { route = Route.Budgets },
                         onObligations = { route = Route.Obligations },
                         onReminders = { route = Route.Reminders },
+                        onBackup = { route = Route.Backup },
                         onComing = { title, body -> route = Route.Coming(title, body) },
                     )
                 }
@@ -527,6 +530,10 @@ fun AppShell(
                     reminders = reminders,
                     onBack = { route = Route.Tabs },
                 )
+                Route.Backup -> BackupScreen(
+                    backup = backup,
+                    onBack = { route = Route.Tabs },
+                )
                 is Route.Coming -> ComingScreen(
                     title = current.title,
                     body = current.body,
@@ -574,6 +581,7 @@ fun MoreScreen(
     onBudgets: () -> Unit,
     onObligations: () -> Unit,
     onReminders: () -> Unit,
+    onBackup: () -> Unit,
     onComing: (String, String) -> Unit,
 ) {
     Column(
@@ -584,7 +592,7 @@ fun MoreScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("More", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-        LinkList(listOf("Assets" to onAssets, "Inventory and real estate" to onInventory, "Pledges" to onPledges, "Borrowers and loans" to onBorrowers, "Chit funds" to onChits, "PF (EPF, PPF, VPF)" to onPf, "Trading" to onTrading, "Business transfers" to onBusiness, "Recurring entries" to onRecurring, "Budgets" to onBudgets, "Obligations (due dates)" to onObligations, "Reminders" to onReminders))
+        LinkList(listOf("Assets" to onAssets, "Inventory and real estate" to onInventory, "Pledges" to onPledges, "Borrowers and loans" to onBorrowers, "Chit funds" to onChits, "PF (EPF, PPF, VPF)" to onPf, "Trading" to onTrading, "Business transfers" to onBusiness, "Recurring entries" to onRecurring, "Budgets" to onBudgets, "Obligations (due dates)" to onObligations, "Reminders" to onReminders, "Backup and restore" to onBackup))
         LinkList(
             COMING_MORE.map { title ->
                 title to { onComing(title, "This section is not in this build yet.") }
