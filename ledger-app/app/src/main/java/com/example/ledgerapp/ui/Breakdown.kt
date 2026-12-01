@@ -28,10 +28,10 @@ fun BreakdownScreen(
     val isIncome = kind == "INCOME"
     val title = if (isIncome) "Money in" else "Money out"
     val rows = entriesInRange(entries, period.range()).filter { it.kind == kind }
-    val total = rows.sumOf { it.amountMinor }
+    val total = rows.sumOf { it.inrMinor }
     val groups = rows
         .groupBy { categoryName(it.categoryRef.orEmpty(), kind) }
-        .map { (name, list) -> name to list.sumOf { it.amountMinor } }
+        .map { (name, list) -> name to list.sumOf { it.inrMinor } }
         .sortedByDescending { it.second }
 
     Column(
@@ -86,7 +86,7 @@ fun CategoryEntriesScreen(
     val rows = entriesInRange(entries, period.range()).filter {
         it.kind == kind && categoryName(it.categoryRef.orEmpty(), kind) == category
     }
-    val total = rows.sumOf { it.amountMinor }
+    val total = rows.sumOf { it.inrMinor }
 
     Column(
         modifier = Modifier

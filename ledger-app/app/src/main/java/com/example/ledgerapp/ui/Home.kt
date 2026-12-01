@@ -20,6 +20,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.ledgerapp.data.AccountWithBalance
 import com.example.ledgerapp.data.EntryRow
+
+/** Amount in INR paise: rupees as-is, or the foreign amount times the rate typed on the entry. */
+val EntryRow.inrMinor: Long
+    get() = toInrMinor(amountMinor, currency, fxRate)
 import java.time.LocalDate
 
 private val UnspentColor = Color(0xFFE3E7EE)
@@ -32,7 +36,7 @@ fun entriesInRange(entries: List<EntryRow>, range: DateRange): List<EntryRow> =
 fun buildPieSlices(rows: List<EntryRow>, income: Long, expense: Long): List<PieSlice> {
     val byCategory = rows.filter { it.kind == "EXPENSE" }
         .groupBy { categoryName(it.categoryRef.orEmpty(), it.kind) }
-        .map { (name, list) -> name to list.sumOf { it.amountMinor } }
+        .map { (name, list) -> name to list.sumOf { it.inrMinor } }
         .sortedByDescending { it.second }
     val slices = byCategory
         .mapIndexed { i, (name, value) -> PieSlice(name, value, SliceColors[i % SliceColors.size]) }
@@ -47,13 +51,13 @@ fun HomeContent(
     accounts: List<AccountWithBalance>,
     entries: List<EntryRow>,
     period: PeriodState,
+    netWorthMinor: Long,
     onOpenFlow: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val inPeriod = entriesInRange(entries, period.range())
-    val income = inPeriod.filter { it.kind == "INCOME" }.sumOf { it.amountMinor }
-    val expense = inPeriod.filter { it.kind == "EXPENSE" }.sumOf { it.amountMinor }
-    val netWorth = accounts.sumOf { it.balanceMinor }
+    val income = inPeriod.filter { it.kind == "INCOME" }.sumOf { it.inrMinor }
+    val expense = inPeriod.filter { it.kind == "EXPENSE" }.sumOf { it.inrMinor }
     val slices = buildPieSlices(inPeriod, income, expense)
 
     Column(
@@ -66,7 +70,7 @@ fun HomeContent(
         AppCard {
             MutedText("Net worth")
             Text(
-                formatInr(netWorth),
+                formatInr(netWorthMinor),
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -107,10 +111,12 @@ fun EntryLine(row: EntryRow) {
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            MutedText(row.date)
+            MutedText(
+                row.date + if (row.currency == "INR") "" else " · ${row.currency} ${"%.2f".format(row.amountMinor / 100.0)}",
+            )
         }
         Text(
-            (if (isIncome) "+" else "-") + formatInr(row.amountMinor),
+            (if (isIncome) "+" else "-") + formatInr(row.inrMinor),
             color = if (isIncome) IncomeGreen else ExpenseRed,
         )
     }

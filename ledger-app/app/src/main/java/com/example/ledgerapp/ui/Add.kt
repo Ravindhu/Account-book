@@ -70,7 +70,7 @@ fun CategoryFormScreen(
     category: String,
     accounts: List<AccountWithBalance>,
     onBack: () -> Unit,
-    onSave: (accountId: String, amountText: String, date: LocalDate, description: String) -> Unit,
+    onSave: (accountId: String, amountText: String, date: LocalDate, description: String, fxRate: String?) -> Unit,
 ) {
     val fields = remember(kind, category) { fieldsFor(kind, category) }
     val values = remember(kind, category) { mutableStateListOf<String>().apply { fields.forEach { add("") } } }
@@ -82,6 +82,8 @@ fun CategoryFormScreen(
     val dateIndex = fields.indexOfFirst { it.kind == FieldKind.DATE }
     val isIncome = kind == "INCOME"
     val accent = if (isIncome) IncomeGreen else ExpenseRed
+    var rateText by remember { mutableStateOf("") }
+    val selectedCurrency = accounts.getOrNull(accountIndex)?.account?.currency ?: "INR"
 
     Column(
         modifier = Modifier
@@ -159,6 +161,20 @@ fun CategoryFormScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
         }
+        if (selectedCurrency != "INR") {
+            AppCard {
+                MutedText("This account is in $selectedCurrency. Enter the amount in $selectedCurrency.")
+                OutlinedTextField(
+                    value = rateText,
+                    onValueChange = { rateText = it; error = null },
+                    label = { Text("$selectedCurrency to INR rate for this entry") },
+                    placeholder = { Text("e.g. 83.50") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
         error?.let { Text(it, color = ExpenseRed) }
         Button(
             onClick = {
@@ -174,6 +190,8 @@ fun CategoryFormScreen(
                 error = when {
                     account == null -> "Choose an account."
                     amountValue == null || amountValue.signum() <= 0 -> "Enter an amount greater than zero."
+                    selectedCurrency != "INR" && rateText.trim().toBigDecimalOrNull()?.signum() != 1 ->
+                        "Enter the $selectedCurrency to INR rate."
                     else -> null
                 }
                 if (error == null && account != null) {
@@ -182,6 +200,7 @@ fun CategoryFormScreen(
                         amountText.replace(",", ""),
                         date,
                         buildDescription(category, fields, values.toList(), notes),
+                        if (selectedCurrency != "INR") rateText.trim() else null,
                     )
                 }
             },

@@ -62,6 +62,7 @@ fun AppShell(
     accounts: List<AccountWithBalance>,
     entries: List<EntryRow>,
     period: PeriodState,
+    netWorthMinor: Long,
     accountsContent: @Composable () -> Unit,
     onSaveCategoryEntry: (
         kind: String,
@@ -70,6 +71,7 @@ fun AppShell(
         amountText: String,
         date: LocalDate,
         description: String,
+        fxRate: String?,
     ) -> Unit,
 ) {
     var tab by remember { mutableStateOf(AppTab.HOME) }
@@ -100,6 +102,7 @@ fun AppShell(
                         accounts = accounts,
                         entries = entries,
                         period = period,
+                        netWorthMinor = netWorthMinor,
                         onOpenFlow = { kind -> route = Route.Breakdown(kind) },
                     )
                     AppTab.ACCOUNTS -> accountsContent()
@@ -136,8 +139,8 @@ fun AppShell(
                     category = current.category,
                     accounts = accounts,
                     onBack = { route = Route.Pick(current.kind) },
-                    onSave = { accountId, amountText, date, description ->
-                        onSaveCategoryEntry(current.kind, current.category, accountId, amountText, date, description)
+                    onSave = { accountId, amountText, date, description, fxRate ->
+                        onSaveCategoryEntry(current.kind, current.category, accountId, amountText, date, description, fxRate)
                         tab = AppTab.HOME
                         route = Route.Tabs
                     },

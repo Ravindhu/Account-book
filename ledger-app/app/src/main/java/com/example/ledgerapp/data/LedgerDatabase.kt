@@ -10,6 +10,8 @@ import androidx.room.Index
 import androidx.room.Insert
 import androidx.room.PrimaryKey
 import androidx.room.Query
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
@@ -33,6 +35,7 @@ data class LedgerTransactionEntity(
     val description: String,
     val kind: String,
     val createdAt: Long,
+    val fxRate: String? = null,
 )
 
 @Entity(
@@ -85,6 +88,15 @@ data class EntryRow(
     val amountMinor: Long,
     val currency: String,
     val categoryRef: String?,
+    val fxRate: String?,
+)
+
+data class FxPostingRow(
+    val accountRef: String,
+    val side: String,
+    val amountMinor: Long,
+    val currency: String,
+    val fxRate: String?,
 )
 
 @Dao
@@ -128,6 +140,7 @@ abstract class AccountDao {
         val accountCurrency = getAccountCurrency(accountId)
             ?: throw IllegalArgumentException("Selected account no longer exists.")
         require(accountCurrency == accountPosting.currency) { "Entry currency does not match the selected account." }
+        if (accountCurrency != "INR") require(!transaction.fxRate.isNullOrBlank()) { "Enter the USD to INR rate for this entry." }
 
         insertTransaction(transaction)
         insertPostings(postings)
@@ -154,6 +167,7 @@ abstract class AccountDao {
             require(postings.map { it.amountMinor }.distinct().size == 1)
             require(postings.any { it.accountRef == "ACCOUNT:${account.id}" })
             require(postings.any { it.accountRef.startsWith("EXTERNAL:") })
+            if (account.currency != "INR") require(!openingTransaction.fxRate.isNullOrBlank()) { "Enter the USD to INR rate for the opening balance." }
         }
         insertAccount(account)
         if (openingTransaction != null) {
@@ -222,23 +236,41 @@ abstract class AccountDao {
         SELECT ledger_transactions.id AS id, ledger_transactions.description AS description,
             ledger_transactions.date AS date, ledger_transactions.kind AS kind,
             MAX(postings.amountMinor) AS amountMinor, MAX(postings.currency) AS currency,
+            MAX(ledger_transactions.fxRate) AS fxRate,
             MAX(CASE WHEN postings.accountRef LIKE 'EXTERNAL:%' THEN postings.accountRef END) AS categoryRef
         FROM ledger_transactions
         INNER JOIN postings ON postings.transactionId = ledger_transactions.id
         WHERE ledger_transactions.kind IN ('INCOME', 'EXPENSE')
             AND ledger_transactions.date >= :startDate
             AND ledger_transactions.date <= :endDate
-            AND postings.currency = :currency
         GROUP BY ledger_transactions.id
         ORDER BY ledger_transactions.date DESC, ledger_transactions.createdAt DESC
         """,
     )
-    abstract suspend fun getEntriesBetween(startDate: String, endDate: String, currency: String): List<EntryRow>
+    abstract suspend fun getEntriesBetween(startDate: String, endDate: String): List<EntryRow>
+
+    @Query(
+        """
+        SELECT postings.accountRef AS accountRef, postings.side AS side,
+            postings.amountMinor AS amountMinor, postings.currency AS currency,
+            ledger_transactions.fxRate AS fxRate
+        FROM postings
+        INNER JOIN ledger_transactions ON ledger_transactions.id = postings.transactionId
+        WHERE postings.accountRef LIKE 'ACCOUNT:%' AND postings.currency <> 'INR'
+        """,
+    )
+    abstract suspend fun getForeignPostings(): List<FxPostingRow>
+}
+
+val MIGRATION_1_2 = object : Migration(1, 2) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE ledger_transactions ADD COLUMN fxRate TEXT")
+    }
 }
 
 @Database(
     entities = [AccountEntity::class, LedgerTransactionEntity::class, PostingEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 abstract class LedgerDatabase : RoomDatabase() {
@@ -253,6 +285,7 @@ abstract class LedgerDatabase : RoomDatabase() {
                 "account-book.db",
             )
                 .openHelperFactory(SupportOpenHelperFactory(passphrase))
+                .addMigrations(MIGRATION_1_2)
                 .build()
         }
     }

@@ -37,6 +37,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.Icons
@@ -80,6 +81,9 @@ import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.compose.runtime.Composable
 import com.example.ledgerapp.data.EntryRow
+import com.example.ledgerapp.data.FxPostingRow
+import com.example.ledgerapp.ui.toInrMinor
+import androidx.compose.material3.FilterChip
 import com.example.ledgerapp.ui.AppShell
 import com.example.ledgerapp.ui.CATEGORY_REF_PREFIX
 import com.example.ledgerapp.ui.LedgerTheme
@@ -89,6 +93,7 @@ import com.example.ledgerapp.ui.PeriodState
 class MainActivity : FragmentActivity() {
     private val accounts = mutableStateListOf<AccountWithBalance>()
     private val entries = mutableStateListOf<EntryRow>()
+    private var netWorth by mutableStateOf(0L)
     private var isLoading by mutableStateOf(true)
     private var storageError by mutableStateOf<String?>(null)
     private var locked by mutableStateOf(true)
@@ -98,6 +103,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        locked = lockEnabled()
         try {
             database = LedgerDatabase.open(this, SecureStorageKey(this).getOrCreate())
         } catch (error: SecureStorageException) {
@@ -115,8 +121,10 @@ class MainActivity : FragmentActivity() {
                     locked = locked,
                     lockMessage = lockMessage,
                     period = period,
+                    netWorthMinor = netWorth,
                     onAuthenticate = ::requireUnlock,
                     onSaveAccount = ::saveAccount,
+                    onLockChoice = ::setFingerprintLock,
                     onSaveCategoryEntry = ::saveCategoryEntry,
                 )
             }
@@ -136,12 +144,24 @@ class MainActivity : FragmentActivity() {
 
     override fun onStop() {
         super.onStop()
-        // Lock again whenever the app leaves the screen.
-        locked = true
+        // Lock again whenever the app leaves the screen, if the user turned the lock on.
+        locked = lockEnabled()
+    }
+
+    private fun lockEnabled(): Boolean =
+        getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(KEY_FINGERPRINT_LOCK, false)
+
+    /** Chosen on the first account setup screen. Applies from the next time the app is opened. */
+    private fun setFingerprintLock(enabled: Boolean) {
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(KEY_FINGERPRINT_LOCK, enabled).apply()
     }
 
     /** Asks for fingerprint or the phone's screen lock. Nothing is shown until this succeeds. */
     private fun requireUnlock() {
+        if (!lockEnabled()) {
+            locked = false
+            return
+        }
         val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
             BiometricManager.Authenticators.DEVICE_CREDENTIAL
         when (BiometricManager.from(this).canAuthenticate(authenticators)) {
@@ -180,7 +200,7 @@ class MainActivity : FragmentActivity() {
         prompt.authenticate(info)
     }
 
-    private fun saveAccount(name: String, type: AccountType, openingBalance: Money) {
+    private fun saveAccount(name: String, type: AccountType, openingBalance: Money, fxRate: String?) {
         lifecycleScope.launch {
             try {
                 withContext(Dispatchers.IO) {
@@ -196,6 +216,7 @@ class MainActivity : FragmentActivity() {
                             description = "Opening balance",
                             kind = "OPENING",
                             createdAt = now,
+                            fxRate = if (openingBalance.currency == "INR") null else fxRate,
                         )
                     }
                     val postings = if (openingBalance.minor == 0L) {
@@ -251,18 +272,19 @@ class MainActivity : FragmentActivity() {
 
     private suspend fun loadAccounts() {
         try {
-            val (loadedAccounts, loadedEntries) = withContext(Dispatchers.IO) {
+            val (loadedAccounts, loadedEntries, foreign) = withContext(Dispatchers.IO) {
                 val dao = database.accountDao()
-                dao.getAccountsWithBalances() to dao.getEntriesBetween(
-                    startDate = "0000-01-01",
-                    endDate = "9999-12-31",
-                    currency = "INR",
+                Triple(
+                    dao.getAccountsWithBalances(),
+                    dao.getEntriesBetween(startDate = "0000-01-01", endDate = "9999-12-31"),
+                    dao.getForeignPostings(),
                 )
             }
             accounts.clear()
             accounts.addAll(loadedAccounts)
             entries.clear()
             entries.addAll(loadedEntries)
+            netWorth = netWorthMinor(loadedAccounts, foreign)
             storageError = null
         } catch (error: SQLException) {
             Log.e(TAG, "Could not load accounts", error)
@@ -275,6 +297,24 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    /**
+     * Net worth in INR. INR accounts count as they are. Foreign-currency accounts count each
+     * posting at the rate typed on that entry, so the total ties back to the entries.
+     */
+    private fun netWorthMinor(accounts: List<AccountWithBalance>, foreign: List<FxPostingRow>): Long {
+        val inrBalances = accounts.filter { it.account.currency == "INR" }.sumOf { it.balanceMinor }
+        val foreignIds = accounts.filter { it.account.currency != "INR" }
+            .map { "ACCOUNT:${it.account.id}" }
+            .toSet()
+        val foreignInr = foreign
+            .filter { it.accountRef in foreignIds }
+            .sumOf { row ->
+                val signed = if (row.side == "DEBIT") row.amountMinor else -row.amountMinor
+                toInrMinor(signed, row.currency, row.fxRate)
+            }
+        return inrBalances + foreignInr
+    }
+
     /** Saves a money-in or money-out entry posted against a category (EXTERNAL:CATEGORY:<name>). */
     private fun saveCategoryEntry(
         kind: String,
@@ -283,10 +323,12 @@ class MainActivity : FragmentActivity() {
         amountText: String,
         date: LocalDate,
         description: String,
+        fxRate: String?,
     ) {
         lifecycleScope.launch {
             try {
-                val amount = Money.fromDecimal(BigDecimal(amountText), "INR")
+                val currency = accounts.firstOrNull { it.account.id == accountId }?.account?.currency ?: "INR"
+                val amount = Money.fromDecimal(BigDecimal(amountText), currency)
                 withContext(Dispatchers.IO) {
                     val transactionId = UUID.randomUUID().toString()
                     val isIncome = kind == "INCOME"
@@ -297,6 +339,7 @@ class MainActivity : FragmentActivity() {
                             description = description.trim(),
                             kind = kind,
                             createdAt = System.currentTimeMillis(),
+                            fxRate = if (currency == "INR") null else fxRate,
                         ),
                         postings = listOf(
                             PostingEntity(
@@ -335,6 +378,8 @@ class MainActivity : FragmentActivity() {
 
     private companion object {
         const val TAG = "AccountBook"
+        const val PREFS = "account_book"
+        const val KEY_FINGERPRINT_LOCK = "fingerprint_lock"
     }
 }
 
@@ -347,21 +392,28 @@ private fun AccountBookScreen(
     locked: Boolean,
     lockMessage: String,
     period: PeriodState,
+    netWorthMinor: Long,
     onAuthenticate: () -> Unit,
-    onSaveAccount: (String, AccountType, Money) -> Unit,
-    onSaveCategoryEntry: (String, String, String, String, LocalDate, String) -> Unit,
+    onSaveAccount: (String, AccountType, Money, String?) -> Unit,
+    onLockChoice: (Boolean) -> Unit,
+    onSaveCategoryEntry: (String, String, String, String, LocalDate, String, String?) -> Unit,
 ) {
     when {
         locked -> LockScreen(message = lockMessage, onAuthenticate = onAuthenticate)
         isLoading -> LoadingScreen()
         storageError != null -> StorageErrorScreen(storageError)
-        accounts.isEmpty() -> AccountSetupScreen(onSaveAccount)
+        accounts.isEmpty() -> AccountSetupScreen(
+            onSaveAccount = onSaveAccount,
+            isFirstAccount = true,
+            onLockChoice = onLockChoice,
+        )
         else -> AppShell(
             accounts = accounts,
             entries = entries,
             period = period,
+            netWorthMinor = netWorthMinor,
             accountsContent = {
-                AccountsScreen(accounts = accounts, onSaveAccount = onSaveAccount, onViewHome = {})
+                AccountsScreen(accounts = accounts, onSaveAccount = onSaveAccount)
             },
             onSaveCategoryEntry = onSaveCategoryEntry,
         )
@@ -395,8 +447,15 @@ private fun StorageErrorScreen(message: String) {
 }
 
 @androidx.compose.runtime.Composable
-private fun AccountSetupScreen(onSaveAccount: (String, AccountType, Money) -> Unit) {
+private fun AccountSetupScreen(
+    onSaveAccount: (String, AccountType, Money, String?) -> Unit,
+    isFirstAccount: Boolean = false,
+    onLockChoice: (Boolean) -> Unit = {},
+) {
     var name by rememberSaveable { mutableStateOf("") }
+    var fingerprintLock by rememberSaveable { mutableStateOf(true) }
+    var currency by rememberSaveable { mutableStateOf("INR") }
+    var rateText by rememberSaveable { mutableStateOf("") }
     var openingBalanceText by rememberSaveable { mutableStateOf("") }
     var selectedType by rememberSaveable { mutableStateOf(AccountType.BANK_SAVINGS) }
     var typeMenuExpanded by remember { mutableStateOf(false) }
@@ -451,10 +510,25 @@ private fun AccountSetupScreen(onSaveAccount: (String, AccountType, Money) -> Un
                 }
             }
         }
+        Column(modifier = Modifier.padding(top = 16.dp)) {
+            Text("Currency", style = MaterialTheme.typography.labelLarge)
+            Row(
+                modifier = Modifier.padding(top = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf("INR", "USD").forEach { code ->
+                    FilterChip(
+                        selected = currency == code,
+                        onClick = { currency = code; validationMessage = null },
+                        label = { Text(code) },
+                    )
+                }
+            }
+        }
         OutlinedTextField(
             value = openingBalanceText,
             onValueChange = { openingBalanceText = it; validationMessage = null },
-            label = { Text("Opening balance (INR)") },
+            label = { Text("Opening balance ($currency)") },
             placeholder = { Text("0.00") },
             supportingText = { Text("Optional. You can start with zero.") },
             singleLine = true,
@@ -463,6 +537,37 @@ private fun AccountSetupScreen(onSaveAccount: (String, AccountType, Money) -> Un
                 .fillMaxWidth()
                 .padding(top = 12.dp),
         )
+        if (currency == "USD") {
+            OutlinedTextField(
+                value = rateText,
+                onValueChange = { rateText = it; validationMessage = null },
+                label = { Text("USD to INR rate") },
+                placeholder = { Text("e.g. 83.50") },
+                supportingText = { Text("Used to show this account in rupees for net worth.") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp),
+            )
+        }
+        if (isFirstAccount) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Lock app with fingerprint", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        "Asks for your fingerprint or screen lock each time you open the app.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Switch(checked = fingerprintLock, onCheckedChange = { fingerprintLock = it })
+            }
+        }
         validationMessage?.let {
             Text(
                 text = it,
@@ -483,7 +588,7 @@ private fun AccountSetupScreen(onSaveAccount: (String, AccountType, Money) -> Un
                     } else {
                         BigDecimal(openingBalanceText.trim())
                     }
-                    Money.fromDecimal(amount, "INR")
+                    Money.fromDecimal(amount, currency)
                 } catch (_: NumberFormatException) {
                     validationMessage = "Enter a valid opening balance."
                     return@Button
@@ -495,8 +600,14 @@ private fun AccountSetupScreen(onSaveAccount: (String, AccountType, Money) -> Un
                     validationMessage = "That opening balance is too large."
                     return@Button
                 }
+                val rate = if (currency == "USD") rateText.trim() else null
+                if (currency == "USD" && rate?.toBigDecimalOrNull()?.signum() != 1) {
+                    validationMessage = "Enter the USD to INR rate."
+                    return@Button
+                }
                 isSaving = true
-                onSaveAccount(cleanName, selectedType, openingBalance)
+                if (isFirstAccount) onLockChoice(fingerprintLock)
+                onSaveAccount(cleanName, selectedType, openingBalance, rate)
             },
             enabled = !isSaving,
             modifier = Modifier
@@ -511,16 +622,15 @@ private fun AccountSetupScreen(onSaveAccount: (String, AccountType, Money) -> Un
 @androidx.compose.runtime.Composable
 private fun AccountsScreen(
     accounts: List<AccountWithBalance>,
-    onSaveAccount: (String, AccountType, Money) -> Unit,
-    onViewHome: () -> Unit,
+    onSaveAccount: (String, AccountType, Money, String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var isAddingAccount by rememberSaveable { mutableStateOf(false) }
     if (isAddingAccount) {
-        AccountSetupScreen { name, type, openingBalance ->
-            onSaveAccount(name, type, openingBalance)
+        AccountSetupScreen(onSaveAccount = { name, type, openingBalance, fxRate ->
+            onSaveAccount(name, type, openingBalance, fxRate)
             isAddingAccount = false
-        }
+        })
         return
     }
     Column(
@@ -534,14 +644,6 @@ private fun AccountsScreen(
             modifier = Modifier.padding(top = 6.dp, bottom = 20.dp),
             style = MaterialTheme.typography.bodyLarge,
         )
-        OutlinedButton(
-            onClick = onViewHome,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 16.dp),
-        ) {
-            Text("Go to Home")
-        }
         LazyColumn(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(12.dp),
