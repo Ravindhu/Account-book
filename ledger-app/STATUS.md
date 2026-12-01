@@ -2,7 +2,7 @@
 
 ## Implemented
 - T-001 Project skeleton: Gradle multi-module (`core-model`, `core-calc`), Kotlin 2.0.21, JUnit 5.
-- Android app: first-run account setup, Home dashboard, and Home/Accounts navigation, connected to both core modules.
+- Android app: first-run account setup, Home account-only net-worth summary, monthly cash flow, account balance pie chart, recent activity, income/expense entry, and Accounts navigation.
 - Account metadata and opening ledger postings persist in a Room database encrypted with SQLCipher; its passphrase is wrapped by Android Keystore.
 - T-002 Money: `Money` in minor units, `HALF_EVEN` rounding, currency exponents, currency-mismatch refusal.
 - Interest: simple (CALCULATIONS section 4), compound (section 5).

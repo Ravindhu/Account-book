@@ -63,6 +63,20 @@ data class AccountWithBalance(
     val balanceMinor: Long,
 )
 
+data class MonthlyCashFlow(
+    val incomeMinor: Long,
+    val expenseMinor: Long,
+)
+
+data class RecentEntry(
+    val id: String,
+    val description: String,
+    val date: String,
+    val kind: String,
+    val amountMinor: Long,
+    val currency: String,
+)
+
 @Dao
 abstract class AccountDao {
     @Insert
@@ -73,6 +87,41 @@ abstract class AccountDao {
 
     @Insert
     protected abstract suspend fun insertPostings(postings: List<PostingEntity>)
+
+    @Query("SELECT currency FROM accounts WHERE id = :accountId")
+    protected abstract suspend fun getAccountCurrency(accountId: String): String?
+
+    @Transaction
+    open suspend fun addIncomeOrExpense(
+        transaction: LedgerTransactionEntity,
+        postings: List<PostingEntity>,
+    ) {
+        require(transaction.kind == "INCOME" || transaction.kind == "EXPENSE")
+        require(transaction.description.isNotBlank())
+        require(postings.size == 2)
+        require(postings.all { it.transactionId == transaction.id && it.amountMinor > 0 })
+        require(postings.map { it.side }.toSet() == setOf("DEBIT", "CREDIT"))
+        require(postings.map { it.currency }.distinct().size == 1)
+
+        val accountPosting = postings.singleOrNull { it.accountRef.startsWith("ACCOUNT:") }
+            ?: throw IllegalArgumentException("Entry must contain one account posting.")
+        val externalPosting = postings.singleOrNull { it.accountRef.startsWith("EXTERNAL:") }
+            ?: throw IllegalArgumentException("Entry must contain one category posting.")
+        require(accountPosting.amountMinor == externalPosting.amountMinor)
+        require(
+            (transaction.kind == "INCOME" && accountPosting.side == "DEBIT" &&
+                externalPosting.side == "CREDIT") ||
+                (transaction.kind == "EXPENSE" && accountPosting.side == "CREDIT" &&
+                    externalPosting.side == "DEBIT"),
+        )
+        val accountId = accountPosting.accountRef.removePrefix("ACCOUNT:")
+        val accountCurrency = getAccountCurrency(accountId)
+            ?: throw IllegalArgumentException("Selected account no longer exists.")
+        require(accountCurrency == accountPosting.currency) { "Entry currency does not match the selected account." }
+
+        insertTransaction(transaction)
+        insertPostings(postings)
+    }
 
     @Transaction
     open suspend fun createAccount(
@@ -119,6 +168,44 @@ abstract class AccountDao {
         """,
     )
     abstract suspend fun getAccountsWithBalances(): List<AccountWithBalance>
+
+    @Query(
+        """
+        SELECT
+            COALESCE(SUM(CASE WHEN ledger_transactions.kind = 'INCOME'
+                THEN postings.amountMinor ELSE 0 END), 0) AS incomeMinor,
+            COALESCE(SUM(CASE WHEN ledger_transactions.kind = 'EXPENSE'
+                THEN postings.amountMinor ELSE 0 END), 0) AS expenseMinor
+        FROM ledger_transactions
+        INNER JOIN postings ON postings.transactionId = ledger_transactions.id
+        WHERE ledger_transactions.kind IN ('INCOME', 'EXPENSE')
+            AND ledger_transactions.date >= :startDate
+            AND ledger_transactions.date < :endDate
+            AND postings.accountRef LIKE 'EXTERNAL:%'
+            AND postings.currency = :currency
+        """,
+    )
+    abstract suspend fun getMonthlyCashFlow(
+        startDate: String,
+        endDate: String,
+        currency: String,
+    ): MonthlyCashFlow
+
+    @Query(
+        """
+        SELECT ledger_transactions.id, ledger_transactions.description, ledger_transactions.date,
+            ledger_transactions.kind, MAX(postings.amountMinor) AS amountMinor,
+            MAX(postings.currency) AS currency
+        FROM ledger_transactions
+        INNER JOIN postings ON postings.transactionId = ledger_transactions.id
+        WHERE ledger_transactions.kind IN ('INCOME', 'EXPENSE')
+            AND postings.accountRef LIKE 'EXTERNAL:%'
+        GROUP BY ledger_transactions.id
+        ORDER BY ledger_transactions.date DESC, ledger_transactions.createdAt DESC
+        LIMIT :limit
+        """,
+    )
+    abstract suspend fun getRecentEntries(limit: Int): List<RecentEntry>
 }
 
 @Database(
