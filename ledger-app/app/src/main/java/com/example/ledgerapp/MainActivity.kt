@@ -131,6 +131,8 @@ import androidx.compose.material3.FilterChip
 import com.example.ledgerapp.ui.AppShell
 import com.example.ledgerapp.ui.CATEGORY_REF_PREFIX
 import com.example.ledgerapp.ui.LedgerTheme
+import com.example.ledgerapp.ui.ThemeMode
+import androidx.compose.foundation.isSystemInDarkTheme
 import com.example.ledgerapp.ui.LockScreen
 import com.example.ledgerapp.ui.PeriodState
 
@@ -172,6 +174,7 @@ class MainActivity : FragmentActivity() {
     private var storageError by mutableStateOf<String?>(null)
     private var locked by mutableStateOf(true)
     private var lockOn by mutableStateOf(false)
+    private var themeMode by mutableStateOf(ThemeMode.SYSTEM)
     private var lockMessage by mutableStateOf("Unlock with your fingerprint or screen lock to continue.")
     private val period = PeriodState()
     private lateinit var database: LedgerDatabase
@@ -180,6 +183,12 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         locked = lockEnabled()
         lockOn = locked
+        themeMode = runCatching {
+            ThemeMode.valueOf(
+                getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_THEME_MODE, ThemeMode.SYSTEM.name)
+                    ?: ThemeMode.SYSTEM.name,
+            )
+        }.getOrDefault(ThemeMode.SYSTEM)
         try {
             database = LedgerDatabase.open(this, SecureStorageKey(this).getOrCreate())
         } catch (error: SecureStorageException) {
@@ -188,7 +197,13 @@ class MainActivity : FragmentActivity() {
         }
 
         setContent {
-            LedgerTheme {
+            LedgerTheme(
+                darkTheme = when (themeMode) {
+                    ThemeMode.SYSTEM -> isSystemInDarkTheme()
+                    ThemeMode.LIGHT -> false
+                    ThemeMode.DARK -> true
+                },
+            ) {
                 AccountBookScreen(
                     accounts = accounts,
                     entries = entries,
@@ -237,6 +252,8 @@ class MainActivity : FragmentActivity() {
                     onSetLock = ::changeLockFromSettings,
                     onSaveCategory = ::saveCustomCategory,
                     onLockNow = ::lockNow,
+                    themeMode = themeMode,
+                    onSetTheme = ::setThemeMode,
                     backup = BackupUi(
                         hasRestoreFile = restoreFileState.value != null,
                         restorePreview = restorePreviewState.value,
@@ -295,6 +312,11 @@ class MainActivity : FragmentActivity() {
             }
         }
         setFingerprintLock(enabled)
+    }
+
+    private fun setThemeMode(mode: ThemeMode) {
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_THEME_MODE, mode.name).apply()
+        themeMode = mode
     }
 
     private fun lockNow() {
@@ -1289,6 +1311,7 @@ class MainActivity : FragmentActivity() {
         const val TAG = "AccountBook"
         const val PREFS = "account_book"
         const val KEY_FINGERPRINT_LOCK = "fingerprint_lock"
+        const val KEY_THEME_MODE = "theme_mode"
     }
 }
 
@@ -1348,6 +1371,8 @@ private fun AccountBookScreen(
     onSetLock: (Boolean) -> Unit,
     onLockNow: () -> Unit,
     onSaveCategory: (CustomCategory) -> Unit,
+    themeMode: ThemeMode,
+    onSetTheme: (ThemeMode) -> Unit,
 ) {
     when {
         locked -> LockScreen(message = lockMessage, onAuthenticate = onAuthenticate)
@@ -1405,6 +1430,8 @@ private fun AccountBookScreen(
             onSetLock = onSetLock,
             onLockNow = onLockNow,
             onSaveCategory = onSaveCategory,
+            themeMode = themeMode,
+            onSetTheme = onSetTheme,
             accountsContent = {
                 AccountsScreen(accounts = accounts, onSaveAccount = onSaveAccount)
             },

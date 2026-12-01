@@ -196,7 +196,7 @@ fun ObligationsScreen(
                         Text(
                             "due $due · $status",
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (days < 0L) ExpenseRed else MutedInk,
+                            color = if (days < 0L) ExpenseRed else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     Text(formatInr(obligation.amountMinor))

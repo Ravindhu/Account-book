@@ -1,6 +1,7 @@
 package com.example.ledgerapp.ui
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
@@ -43,7 +44,24 @@ private val LedgerColors = lightColorScheme(
     outline = CardBorder,
 )
 
+private val LedgerDarkColors = darkColorScheme(
+    primary = Color(0xFF5EC9BE),
+    onPrimary = Color(0xFF062B28),
+    primaryContainer = Color(0xFF0B4F4A),
+    onPrimaryContainer = Color(0xFFD5EFEC),
+    background = Color(0xFF0F1419),
+    onBackground = Color(0xFFE6EAF0),
+    surface = Color(0xFF1A2029),
+    onSurface = Color(0xFFE6EAF0),
+    surfaceVariant = Color(0xFF232B36),
+    onSurfaceVariant = Color(0xFFA3ADBD),
+    outline = Color(0xFF334050),
+)
+
+/** Light, dark, or follow the phone. Chosen in Settings. */
+enum class ThemeMode { SYSTEM, LIGHT, DARK }
+
 @Composable
-fun LedgerTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = LedgerColors, content = content)
+fun LedgerTheme(darkTheme: Boolean, content: @Composable () -> Unit) {
+    MaterialTheme(colorScheme = if (darkTheme) LedgerDarkColors else LedgerColors, content = content)
 }

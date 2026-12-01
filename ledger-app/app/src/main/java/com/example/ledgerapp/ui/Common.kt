@@ -25,8 +25,8 @@ fun AppCard(
 ) {
     Card(
         modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        border = BorderStroke(1.dp, CardBorder),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
     ) {
         Column(modifier = Modifier.padding(16.dp), content = content)
     }
@@ -34,7 +34,7 @@ fun AppCard(
 
 @Composable
 fun MutedText(text: String, modifier: Modifier = Modifier) {
-    Text(text, color = MutedInk, style = MaterialTheme.typography.bodySmall, modifier = modifier)
+    Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, modifier = modifier)
 }
 
 @Composable
@@ -48,8 +48,8 @@ fun StatTile(
     Card(
         onClick = onClick,
         modifier = modifier,
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        border = BorderStroke(1.dp, CardBorder),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             MutedText(title)
@@ -69,8 +69,8 @@ fun ActionTile(
     Card(
         onClick = onClick,
         modifier = modifier,
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        border = BorderStroke(1.dp, CardBorder),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Text(title, fontWeight = FontWeight.SemiBold)
@@ -91,7 +91,7 @@ fun LinkList(items: List<Pair<String, () -> Unit>>) {
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(label)
-                Text("›", color = MutedInk)
+                Text("›", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }

@@ -8,7 +8,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.clickable
 import androidx.compose.material3.Button
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -22,6 +24,8 @@ fun SettingsScreen(
     lockOn: Boolean,
     onSetLock: (Boolean) -> Unit,
     onLockNow: () -> Unit,
+    themeMode: ThemeMode,
+    onSetTheme: (ThemeMode) -> Unit,
     onBack: () -> Unit,
 ) {
     Column(
@@ -56,6 +60,22 @@ fun SettingsScreen(
             )
             Button(onClick = onLockNow, enabled = lockOn, modifier = Modifier.fillMaxWidth()) {
                 Text("Lock app now")
+            }
+        }
+        AppCard {
+            Text("Theme", fontWeight = FontWeight.SemiBold)
+            listOf(
+                ThemeMode.SYSTEM to "Follow the phone",
+                ThemeMode.LIGHT to "Light",
+                ThemeMode.DARK to "Dark",
+            ).forEach { (mode, label) ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().clickable { onSetTheme(mode) },
+                ) {
+                    RadioButton(selected = themeMode == mode, onClick = { onSetTheme(mode) })
+                    Text(label)
+                }
             }
         }
         MutedText("Currency (INR), financial year (April), reminder lead time (7 days) and pledge LTV warning (75%) are fixed in this build.")

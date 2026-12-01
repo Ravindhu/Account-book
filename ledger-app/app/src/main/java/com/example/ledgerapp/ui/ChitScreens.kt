@@ -37,7 +37,6 @@ import com.example.ledgerapp.data.ChitEntity
 
 private val GREEN = Color(0xFF16A34A)
 private val BLUE = Color(0xFF2563EB)
-private val BEST_BG = Color(0xFFEFF6FF)
 
 private fun periodText(c: ChitEntity): String =
     if (everyOf(c) == 1) "every month" else "every ${everyOf(c)} months"
@@ -160,7 +159,7 @@ fun ChitDetailScreen(
             Text(
                 "Best upcoming installment to take the prize (what-if)",
                 style = MaterialTheme.typography.bodySmall,
-                color = MutedInk,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(a.bestText, color = BLUE, fontWeight = FontWeight.SemiBold)
         }
@@ -176,14 +175,14 @@ fun ChitDetailScreen(
             Line(
                 "Your actual return",
                 if (chit.prize > 0) "${pctText(a.wonReturn)} a year" else "Not won yet",
-                if (chit.prize > 0) GREEN else MutedInk,
+                if (chit.prize > 0) GREEN else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         AppCard {
             Text("Auction breakdown · ${if (chit.prize > 0) "won" else "what-if, assumed bid"}", fontWeight = FontWeight.SemiBold)
-            Line("Pool (${chit.total} × ${formatInr(chit.monthly)})", formatInr(pool), MutedInk)
-            Line("Minimum bid", "${chit.minBid}%", MutedInk)
-            Line(if (chit.prize > 0) "Winning bid" else "Assumed bid", "$bid% · ${formatInr(disc)} discount", MutedInk)
+            Line("Pool (${chit.total} × ${formatInr(chit.monthly)})", formatInr(pool), MaterialTheme.colorScheme.onSurfaceVariant)
+            Line("Minimum bid", "${chit.minBid}%", MaterialTheme.colorScheme.onSurfaceVariant)
+            Line(if (chit.prize > 0) "Winning bid" else "Assumed bid", "$bid% · ${formatInr(disc)} discount", MaterialTheme.colorScheme.onSurfaceVariant)
             Line("Foreman commission (${chit.commPct}%)", "-${formatInr(commOf(chit))}", ExpenseRed)
             Line("Prize to winner", formatInr(prize), IncomeGreen)
         }
@@ -192,7 +191,7 @@ fun ChitDetailScreen(
             Text(
                 "Green is your actual return. Blue is a what-if for the next 3 installments, shown only while no prize is won.",
                 style = MaterialTheme.typography.bodySmall,
-                color = MutedInk,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             TableRow(
                 listOf("No.", "Month", "Paid", "Prize", "Running", "Return"),
@@ -203,7 +202,7 @@ fun ChitDetailScreen(
                 val ret = when (row.retKind) {
                     RetKind.ACTUAL -> GREEN
                     RetKind.WHAT_IF, RetKind.WHAT_IF_TOTAL -> BLUE
-                    RetKind.NONE -> MutedInk
+                    RetKind.NONE -> MaterialTheme.colorScheme.onSurfaceVariant
                 }
                 TableRow(
                     listOf(
@@ -258,12 +257,12 @@ private fun TableRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(if (highlight) BEST_BG else Color.Unspecified)
+            .background(if (highlight) MaterialTheme.colorScheme.primaryContainer else Color.Unspecified)
             .padding(vertical = 4.dp),
     ) {
         cells.forEachIndexed { i, cell ->
             val color = when {
-                header -> MutedInk
+                header -> MaterialTheme.colorScheme.onSurfaceVariant
                 i == 4 -> runningColor
                 i == 5 -> returnColor
                 else -> Color.Unspecified

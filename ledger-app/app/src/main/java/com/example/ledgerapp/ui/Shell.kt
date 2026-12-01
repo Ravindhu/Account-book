@@ -166,6 +166,8 @@ fun AppShell(
     onSetLock: (Boolean) -> Unit,
     onLockNow: () -> Unit,
     onSaveCategory: (CustomCategory) -> Unit,
+    themeMode: ThemeMode,
+    onSetTheme: (ThemeMode) -> Unit,
     onMarkChitPaid: (String) -> Unit,
     onRecordPrize: (String, Map<String, String>) -> Unit,
     onSaveInventory: (InventoryKind, String, Map<String, String>) -> Unit,
@@ -196,7 +198,7 @@ fun AppShell(
     )
 
     Scaffold(
-        containerColor = PageBackground,
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             if (route == Route.Tabs) {
                 AlertsBar(count = reminders.size, onAlerts = { route = Route.Reminders })
@@ -204,7 +206,7 @@ fun AppShell(
         },
         bottomBar = {
             if (route == Route.Tabs) {
-                NavigationBar(containerColor = Color.White) {
+                NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                     AppTab.entries.forEach { item ->
                         NavigationBarItem(
                             selected = tab == item,
@@ -547,6 +549,8 @@ fun AppShell(
                     lockOn = lockOn,
                     onSetLock = onSetLock,
                     onLockNow = onLockNow,
+                    themeMode = themeMode,
+                    onSetTheme = onSetTheme,
                     onBack = { route = Route.Tabs },
                 )
                 Route.Categories -> CategoriesScreen(

@@ -79,7 +79,7 @@ fun ReminderScreen(reminders: List<Reminder>, onBack: () -> Unit) {
                                 Text(reminder.text, fontWeight = FontWeight.SemiBold)
                                 MutedText(reminder.whenText)
                             }
-                            Text(reminder.kind, style = MaterialTheme.typography.bodySmall, color = MutedInk)
+                            Text(reminder.kind, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
