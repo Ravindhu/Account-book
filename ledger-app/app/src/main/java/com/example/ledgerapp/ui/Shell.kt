@@ -196,6 +196,7 @@ fun AppShell(
     val alertsToday = LocalDate.now()
     val reminders = buildReminders(
         today = alertsToday,
+        leadDays = AppSettings.leadDays.toLong(),
         obligations = obligations,
         recurringDues = dueItems(recurring, alertsToday),
         inventory = inventory,
@@ -550,6 +551,7 @@ fun AppShell(
                 )
                 Route.Reminders -> ReminderScreen(
                     reminders = reminders,
+                    leadDays = AppSettings.leadDays,
                     onBack = { route = Route.Tabs },
                 )
                 Route.Backup -> BackupScreen(

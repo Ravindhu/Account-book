@@ -19,7 +19,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.ledgerapp.reminders.LEAD_DAYS
 import com.example.ledgerapp.reminders.Reminder
 import com.example.ledgerapp.reminders.ReminderGroup
 
@@ -56,7 +55,7 @@ fun AlertsBar(count: Int, onAlerts: () -> Unit) {
 }
 
 @Composable
-fun ReminderScreen(reminders: List<Reminder>, onBack: () -> Unit) {
+fun ReminderScreen(reminders: List<Reminder>, leadDays: Int, onBack: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -66,7 +65,7 @@ fun ReminderScreen(reminders: List<Reminder>, onBack: () -> Unit) {
     ) {
         ScreenHeader("Reminders", onBack)
         if (reminders.isEmpty()) {
-            AppCard { MutedText("No reminders. Nothing is due in the next $LEAD_DAYS days.") }
+            AppCard { MutedText("No reminders. Nothing is due in the next $leadDays days.") }
         }
         ReminderGroup.entries.forEach { group ->
             val items = reminders.filter { it.group == group }
@@ -86,7 +85,7 @@ fun ReminderScreen(reminders: List<Reminder>, onBack: () -> Unit) {
             }
         }
         MutedText(
-            "Shows due dates within $LEAD_DAYS days: obligations, recurring entries to confirm, " +
+            "Shows due dates within $leadDays days: obligations, recurring entries to confirm, " +
                 "loans and pledges. Also shows inventory that needs a fresh valuation.",
         )
     }

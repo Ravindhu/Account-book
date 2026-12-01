@@ -11,9 +11,6 @@ import com.example.ledgerapp.recurring.DueItem
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 
-/** Due dates this many days ahead or less show up as reminders. */
-const val LEAD_DAYS = 7L
-
 enum class ReminderGroup(val label: String) {
     OVERDUE("Overdue"),
     TODAY("Today"),
@@ -40,6 +37,7 @@ private fun groupOf(days: Long): ReminderGroup = when {
  */
 fun buildReminders(
     today: LocalDate,
+    leadDays: Long,
     obligations: List<ObligationEntity>,
     recurringDues: List<DueItem>,
     inventory: List<InventoryEntity>,
@@ -53,7 +51,7 @@ fun buildReminders(
     obligations.forEach { o ->
         val due = o.dueDate?.let { LocalDate.parse(it) } ?: return@forEach
         val days = daysUntil(due)
-        if (days <= LEAD_DAYS) {
+        if (days <= leadDays) {
             out.add(Reminder("Obligation", "${o.title} due $due", dueWhen(days), groupOf(days)))
         }
     }
@@ -73,7 +71,7 @@ fun buildReminders(
         val due = runCatching { LocalDate.parse(decodeAssetFields(p.fieldsJson)["due"].orEmpty()) }.getOrNull()
             ?: return@forEach
         val days = daysUntil(due)
-        if (days <= LEAD_DAYS) {
+        if (days <= leadDays) {
             out.add(Reminder("Pledge", "Pledge with ${p.lender} due $due", dueWhen(days), groupOf(days)))
         }
     }
@@ -82,7 +80,7 @@ fun buildReminders(
     loans.filter { it.status == "OPEN" }.forEach { loan ->
         val due = runCatching { LocalDate.parse(loan.dueDate) }.getOrNull() ?: return@forEach
         val days = daysUntil(due)
-        if (days <= LEAD_DAYS) {
+        if (days <= leadDays) {
             val who = names[loan.borrowerId] ?: "borrower"
             out.add(Reminder("Loan", "Loan with $who due $due", dueWhen(days), groupOf(days)))
         }
