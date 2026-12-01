@@ -243,6 +243,7 @@ fun AppShell(
                 )
                 Route.PledgeNew -> PledgeFormScreen(
                     items = inventory.filter { item -> pledges.none { it.itemId == item.id } },
+                    borrowers = borrowers.filter { it.status == "ACTIVE" },
                     onBack = { route = Route.Pledges },
                     onSave = { lender, values ->
                         onSavePledge(lender, values)

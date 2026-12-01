@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.ledgerapp.data.BorrowerEntity
 import com.example.ledgerapp.data.InventoryEntity
 import com.example.ledgerapp.data.PledgeEntity
 import com.example.ledgerapp.assets.decodeAssetFields
@@ -239,6 +240,7 @@ fun PledgesScreen(
 @Composable
 fun PledgeFormScreen(
     items: List<InventoryEntity>,
+    borrowers: List<BorrowerEntity>,
     onBack: () -> Unit,
     onSave: (lender: String, values: Map<String, String>) -> Unit,
 ) {
@@ -274,9 +276,22 @@ fun PledgeFormScreen(
                 }
             }
             Spacer(Modifier.height(10.dp))
-            AssetFieldInput(FormField(FieldKind.TEXT, "Lender", "e.g. Finance Co. C"), values["lender"].orEmpty()) {
-                values["lender"] = it
-                error = null
+            Text("Lender", fontWeight = FontWeight.SemiBold)
+            if (borrowers.isEmpty()) {
+                MutedText("Add a person under Borrowers and loans to pick a lender.")
+            } else {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    borrowers.forEach { borrower ->
+                        FilterChip(
+                            selected = values["lender"] == borrower.name,
+                            onClick = { values["lender"] = borrower.name; error = null },
+                            label = { Text(borrower.name) },
+                        )
+                    }
+                }
             }
             Spacer(Modifier.height(10.dp))
             AssetFieldInput(FormField(FieldKind.AMOUNT, "Loan amount (₹)"), values["loan"].orEmpty()) {
