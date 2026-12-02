@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ledger book with a rupee coin: the Account Book launcher mark. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M36,26 L68,26 Q74,26 74,32 L74,76 Q74,82 68,82 L36,82 Q30,82 30,76 L30,32 Q30,26 36,26 Z" />
+    <path
+        android:fillColor="#0F5E4B"
+        android:pathData="M30,26 H36 V82 H30 Z" />
+    <path
+        android:fillColor="#0F5E4B"
+        android:pathData="M42,38 H66 V41 H42 Z" />
+    <path
+        android:fillColor="#9FD9C7"
+        android:pathData="M42,48 H66 V51 H42 Z" />
+    <path
+        android:fillColor="#9FD9C7"
+        android:pathData="M42,56 H66 V59 H42 Z" />
+    <path
+        android:fillColor="#9FD9C7"
+        android:pathData="M42,64 H58 V67 H42 Z" />
+    <path
+        android:fillColor="#F5B82E"
+        android:pathData="M76,72 m-13,0 a13,13 0 1,0 26,0 a13,13 0 1,0 -26,0" />
+    <path
+        android:fillColor="#B7791F"
+        android:pathData="M76,65 m-7,0 a7,7 0 1,0 14,0 a7,7 0 1,0 -14,0" />
+</vector>

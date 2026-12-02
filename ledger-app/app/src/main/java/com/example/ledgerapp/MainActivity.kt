@@ -1,9 +1,23 @@
 package com.example.ledgerapp
 
+import com.example.ledgerapp.networth.NetWorthModules
+
+import com.example.ledgerapp.assets.decodeAssetFields
+import android.view.WindowManager
+import android.os.SystemClock
 import android.database.SQLException
+import android.net.Uri
+import androidx.activity.result.contract.ActivityResultContracts
+import com.example.ledgerapp.backup.BackupCrypto
+import com.example.ledgerapp.backup.BackupData
+import com.example.ledgerapp.backup.BackupException
+import com.example.ledgerapp.backup.RestorePreview
+import com.example.ledgerapp.ui.BackupUi
+import org.json.JSONException
+import org.json.JSONObject
+import java.io.IOException
 import android.os.Bundle
 import android.util.Log
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -38,6 +52,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.Icons
@@ -74,20 +89,130 @@ import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import android.widget.Toast
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
+import androidx.compose.runtime.Composable
+import com.example.ledgerapp.data.EntryRow
+import com.example.ledgerapp.data.AssetEntity
+import com.example.ledgerapp.data.InventoryEntity
+import com.example.ledgerapp.data.PledgeEntity
+import com.example.ledgerapp.data.BorrowerEntity
+import com.example.ledgerapp.data.LoanEntity
+import com.example.ledgerapp.data.ChitEntity
+import com.example.ledgerapp.data.PfEntity
+import com.example.ledgerapp.data.SymbolPriceEntity
+import com.example.ledgerapp.data.TradeEntity
+import com.example.ledgerapp.networth.netWorthReport
+import com.example.ledgerapp.networth.NetWorthReport
+import com.example.ledgerapp.networth.NetWorthInput
+import com.example.ledgerapp.data.SubCategoryEntity
+import com.example.ledgerapp.data.InstallmentEntity
+import com.example.ledgerapp.data.BusinessEntity
+import com.example.ledgerapp.trading.holdingsOf
+import com.example.ledgerapp.data.BusinessTransferEntity
+import com.example.ledgerapp.data.BusinessValuationEntity
+import com.example.ledgerapp.business.summarizeBusiness
+import com.example.ledgerapp.data.RecurringEntity
+import com.example.ledgerapp.data.CustomCategoryEntity
+import com.example.ledgerapp.ui.CustomCategories
+import com.example.ledgerapp.ui.CustomCategory
+import com.example.ledgerapp.ui.decodeFields
+import com.example.ledgerapp.ui.encodeFields
+import com.example.ledgerapp.recurring.DueItem
+import com.example.ledgerapp.recurring.RecurringDraft
+import com.example.ledgerapp.data.BudgetEntity
+import com.example.ledgerapp.data.ObligationEntity
+import com.example.ledgerapp.data.ObligationEventEntity
+import com.example.ledgerapp.obligations.Cadence
+import com.example.ledgerapp.obligations.ObligationDraft
+import com.example.ledgerapp.obligations.nextDueAfter
 
-class MainActivity : ComponentActivity() {
+import com.example.ledgerapp.borrowers.repaymentOutstanding
+import com.example.ledgerapp.assets.parseRupees
+
+import com.example.ledgerapp.inventory.InventoryKind
+import com.example.ledgerapp.assets.encodeAssetFields as encodeFields
+import com.example.ledgerapp.assets.AssetType
+import com.example.ledgerapp.assets.encodeAssetFields
+import com.example.ledgerapp.data.FxPostingRow
+import com.example.ledgerapp.ui.toInrMinor
+import androidx.compose.material3.FilterChip
+import com.example.ledgerapp.ui.AppShell
+import com.example.ledgerapp.ui.CATEGORY_REF_PREFIX
+import com.example.ledgerapp.ui.AppSettings
+import com.example.ledgerapp.ui.NetWorthToggle
+import com.example.ledgerapp.ui.LedgerTheme
+import com.example.ledgerapp.ui.ThemeMode
+import androidx.compose.foundation.isSystemInDarkTheme
+import com.example.ledgerapp.ui.LockScreen
+import com.example.ledgerapp.ui.PeriodState
+
+class MainActivity : FragmentActivity() {
     private val accounts = mutableStateListOf<AccountWithBalance>()
-    private val recentEntries = mutableStateListOf<RecentEntry>()
+    private val entries = mutableStateListOf<EntryRow>()
+    private val assets = mutableStateListOf<AssetEntity>()
+    private val inventory = mutableStateListOf<InventoryEntity>()
+    private val pledges = mutableStateListOf<PledgeEntity>()
+    private val borrowers = mutableStateListOf<BorrowerEntity>()
+    private val loans = mutableStateListOf<LoanEntity>()
+    private val chits = mutableStateListOf<ChitEntity>()
+    private val pfAccounts = mutableStateListOf<PfEntity>()
+    private val trades = mutableStateListOf<TradeEntity>()
+    private val prices = mutableStateListOf<SymbolPriceEntity>()
+    private val bizTransfers = mutableStateListOf<BusinessTransferEntity>()
+    private val bizValuations = mutableStateListOf<BusinessValuationEntity>()
+    private val recurring = mutableStateListOf<RecurringEntity>()
+    private val budgets = mutableStateListOf<BudgetEntity>()
+    private var pendingBackupPassword: String? = null
+    private val restoreFileState = mutableStateOf<ByteArray?>(null)
+    private val restorePreviewState = mutableStateOf<RestorePreview?>(null)
+    private val createBackupLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream"),
+    ) { uri ->
+        val password = pendingBackupPassword
+        pendingBackupPassword = null
+        if (uri != null && password != null) writeEncryptedBackup(uri, password)
+    }
+    private val exportCsvLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip"),
+    ) { uri -> if (uri != null) writeCsvZip(uri) }
+    private val openRestoreLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri -> if (uri != null) readRestoreFile(uri) }
+    private val obligations = mutableStateListOf<ObligationEntity>()
+    private var netWorthInput by mutableStateOf<NetWorthInput?>(null)
+    private val businesses = mutableStateListOf<BusinessEntity>()
+    private val installments = mutableStateListOf<InstallmentEntity>()
+    private val subCategories = mutableStateListOf<SubCategoryEntity>()
     private var isLoading by mutableStateOf(true)
-    private var monthlyCashFlow by mutableStateOf(MonthlyCashFlow(0, 0))
     private var storageError by mutableStateOf<String?>(null)
-    private var entryError by mutableStateOf<String?>(null)
-    private var isSavingEntry by mutableStateOf(false)
-    private var selectedScreen by mutableStateOf(AppScreen.HOME)
+    private var locked by mutableStateOf(true)
+    private var lockOn by mutableStateOf(false)
+    private var themeMode by mutableStateOf(ThemeMode.SYSTEM)
+    private var autoLockMinutes by mutableStateOf(5)
+    private var blockCapture by mutableStateOf(true)
+    private var stoppedAtMillis = 0L
+    private var lockMessage by mutableStateOf("Unlock with your fingerprint or screen lock to continue.")
+    private val period = PeriodState()
     private lateinit var database: LedgerDatabase
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        locked = lockEnabled()
+        lockOn = locked
+        themeMode = runCatching {
+            ThemeMode.valueOf(
+                getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_THEME_MODE, ThemeMode.SYSTEM.name)
+                    ?: ThemeMode.SYSTEM.name,
+            )
+        }.getOrDefault(ThemeMode.SYSTEM)
+        autoLockMinutes = getSharedPreferences(PREFS, MODE_PRIVATE).getInt(KEY_AUTO_LOCK_MINUTES, 5)
+        blockCapture = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(KEY_BLOCK_CAPTURE, true)
+        applyCaptureBlock()
+        AppSettings.init(getSharedPreferences(PREFS, MODE_PRIVATE))
         try {
             database = LedgerDatabase.open(this, SecureStorageKey(this).getOrCreate())
         } catch (error: SecureStorageException) {
@@ -96,20 +221,98 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            AccountBookScreen(
-                accounts = accounts,
-                isLoading = isLoading,
-                storageError = storageError,
-                selectedScreen = selectedScreen,
-                onSelectScreen = { selectedScreen = it },
-                onSaveAccount = ::saveAccount,
-                monthlyCashFlow = monthlyCashFlow,
-                recentEntries = recentEntries,
-                entryError = entryError,
-                isSavingEntry = isSavingEntry,
-                onSaveEntry = ::saveIncomeOrExpense,
-                onClearEntryMessage = { entryError = null },
-            )
+            LedgerTheme(
+                darkTheme = when (themeMode) {
+                    ThemeMode.SYSTEM -> isSystemInDarkTheme()
+                    ThemeMode.LIGHT -> false
+                    ThemeMode.DARK -> true
+                },
+            ) {
+                AccountBookScreen(
+                    accounts = accounts,
+                    entries = entries,
+                    isLoading = isLoading,
+                    storageError = storageError,
+                    locked = locked,
+                    lockMessage = lockMessage,
+                    period = period,
+                    report = netWorthInput?.let { netWorthReport(it, AppSettings.excludedModules.toSet()) },
+                    businesses = businesses,
+                    onSaveBusiness = ::saveBusiness,
+                    installments = installments,
+                    onSaveInstallment = ::saveInstallment,
+                    onPayInstallment = ::payInstallment,
+                    onDeleteInstallment = ::deleteInstallment,
+                    subCategories = subCategories,
+                    onSaveSubCategory = ::saveSubCategory,
+                    onDeleteSubCategory = ::deleteSubCategory,
+                    onWriteOffLoan = ::writeOffLoan,
+                    assets = assets,
+                    onSaveAsset = ::saveAsset,
+                    inventory = inventory,
+                    pledges = pledges,
+                    borrowers = borrowers,
+                    loans = loans,
+                    onSaveBorrower = ::saveBorrower,
+                    onSaveLoan = ::saveLoan,
+                    onRepay = ::recordRepayment,
+                    onArchive = { id, reason -> setBorrowerArchived(id, reason) },
+                    onReopen = { id -> setBorrowerArchived(id, null) },
+                    chits = chits,
+                    onSaveChit = ::saveChit,
+                    onMarkChitPaid = ::markChitPaid,
+                    onRecordPrize = ::recordChitPrize,
+                    pfAccounts = pfAccounts,
+                    onSavePf = ::savePf,
+                    onAdjustPf = ::adjustPf,
+                    trades = trades,
+                    prices = prices,
+                    onSaveTrade = ::saveTrade,
+                    onSetPrice = ::setPrice,
+                    bizTransfers = bizTransfers,
+                    bizValuations = bizValuations,
+                    onSaveTransfer = ::saveTransfer,
+                    onSaveValuation = ::saveValuation,
+                    recurring = recurring,
+                    onSaveRecurring = ::saveRecurring,
+                    onConfirmRecurring = ::confirmRecurring,
+                    budgets = budgets,
+                    onSaveBudget = ::saveBudget,
+                    obligations = obligations,
+                    onSaveObligation = ::saveObligation,
+                    onPayObligation = ::payObligation,
+                    onSkipObligation = ::skipObligation,
+                    lockOn = lockOn,
+                    onSetLock = ::changeLockFromSettings,
+                    onSaveCategory = ::saveCustomCategory,
+                    onLockNow = ::lockNow,
+                    themeMode = themeMode,
+                    onSetTheme = ::setThemeMode,
+                    autoLockMinutes = autoLockMinutes,
+                    onSetAutoLock = ::setAutoLock,
+                    blockCapture = blockCapture,
+                    onSetBlockCapture = ::setBlockCapture,
+                    onDeleteBudget = ::deleteBudget,
+                    onDeleteObligation = ::deleteObligation,
+                    onReleasePledge = ::releasePledge,
+                    backup = BackupUi(
+                        hasRestoreFile = restoreFileState.value != null,
+                        restorePreview = restorePreviewState.value,
+                        onCreate = ::startBackup,
+                        onExportCsv = ::startCsvExport,
+                        onPickRestoreFile = ::pickRestoreFile,
+                        onUnlockRestore = ::unlockRestore,
+                        onConfirmRestore = ::confirmRestore,
+                        onCancelRestore = ::cancelRestore,
+                    ),
+                    onSaveInventory = ::saveInventory,
+                    onSavePledge = ::savePledge,
+                    onAuthenticate = ::requireUnlock,
+                    onSaveAccount = ::saveAccount,
+                    onLockChoice = ::setFingerprintLock,
+                    onSaveCategoryEntry = ::saveCategoryEntry,
+                )
+            }
         }
 
         if (storageError == null) {
@@ -119,7 +322,146 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun saveAccount(name: String, type: AccountType, openingBalance: Money) {
+    override fun onStart() {
+        super.onStart()
+        if (lockEnabled() && !locked && awayLongEnough()) locked = true
+        if (locked) requireUnlock()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        stoppedAtMillis = SystemClock.elapsedRealtime()
+    }
+
+    /** True once the app has been away for the auto-lock time. Zero means lock every time. */
+    private fun awayLongEnough(): Boolean =
+        SystemClock.elapsedRealtime() - stoppedAtMillis >= autoLockMinutes * 60_000L
+
+    private fun setAutoLock(minutes: Int) {
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putInt(KEY_AUTO_LOCK_MINUTES, minutes).apply()
+        autoLockMinutes = minutes
+    }
+
+    private fun setBlockCapture(enabled: Boolean) {
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(KEY_BLOCK_CAPTURE, enabled).apply()
+        blockCapture = enabled
+        applyCaptureBlock()
+    }
+
+    private fun applyCaptureBlock() {
+        if (blockCapture) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
+
+    private fun deleteBudget(category: String) {
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) { database.budgetDao().delete(category) }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not remove budget", error)
+                Toast.makeText(this@MainActivity, "The budget could not be removed.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun deleteObligation(id: String) {
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) { database.obligationDao().delete(id) }
+                loadAccounts()
+                Toast.makeText(this@MainActivity, "Obligation deleted.", Toast.LENGTH_SHORT).show()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not delete obligation", error)
+                Toast.makeText(this@MainActivity, "The obligation could not be deleted.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun lockEnabled(): Boolean =
+        getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(KEY_FINGERPRINT_LOCK, false)
+
+    /** Chosen on the first account setup screen. Applies from the next time the app is opened. */
+    private fun setFingerprintLock(enabled: Boolean) {
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(KEY_FINGERPRINT_LOCK, enabled).apply()
+        lockOn = enabled
+    }
+
+    /** From Settings. Turning the lock on needs a fingerprint or screen lock already set up on the phone. */
+    private fun changeLockFromSettings(enabled: Boolean) {
+        if (enabled) {
+            val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                BiometricManager.Authenticators.DEVICE_CREDENTIAL
+            if (BiometricManager.from(this).canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) {
+                Toast.makeText(this, "Set up a fingerprint or screen lock on this phone first.", Toast.LENGTH_LONG).show()
+                return
+            }
+        }
+        setFingerprintLock(enabled)
+    }
+
+    private fun setThemeMode(mode: ThemeMode) {
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_THEME_MODE, mode.name).apply()
+        themeMode = mode
+    }
+
+    private fun lockNow() {
+        if (!lockOn) {
+            Toast.makeText(this, "Turn on the app lock first.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        lockMessage = "Unlock with your fingerprint or screen lock to continue."
+        locked = true
+    }
+
+    /** Asks for fingerprint or the phone's screen lock. Nothing is shown until this succeeds. */
+    private fun requireUnlock() {
+        if (!lockEnabled()) {
+            locked = false
+            return
+        }
+        val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
+            BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        when (BiometricManager.from(this).canAuthenticate(authenticators)) {
+            BiometricManager.BIOMETRIC_SUCCESS -> showUnlockPrompt(authenticators)
+            BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED -> {
+                // No fingerprint and no screen lock on this phone, so there is nothing to check.
+                // Deliberate tradeoff, recorded in docs/DECISIONS.md.
+                locked = false
+            }
+            else -> {
+                lockMessage = "Fingerprint unlock is not available on this phone. Set a screen lock in phone settings."
+                locked = true
+            }
+        }
+    }
+
+    private fun showUnlockPrompt(authenticators: Int) {
+        val prompt = BiometricPrompt(
+            this,
+            ContextCompat.getMainExecutor(this),
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    locked = false
+                    lockMessage = ""
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    lockMessage = errString.toString()
+                }
+            },
+        )
+        val info = BiometricPrompt.PromptInfo.Builder()
+            .setTitle("Unlock Account Book")
+            .setAllowedAuthenticators(authenticators)
+            .build()
+        prompt.authenticate(info)
+    }
+
+    private fun saveAccount(name: String, type: AccountType, openingBalance: Money, fxRate: String?) {
         lifecycleScope.launch {
             try {
                 withContext(Dispatchers.IO) {
@@ -135,6 +477,7 @@ class MainActivity : ComponentActivity() {
                             description = "Opening balance",
                             kind = "OPENING",
                             createdAt = now,
+                            fxRate = if (openingBalance.currency == "INR") null else fxRate,
                         )
                     }
                     val postings = if (openingBalance.minor == 0L) {
@@ -188,26 +531,1047 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun saveAsset(type: AssetType, name: String, values: Map<String, String>) {
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    database.assetDao().insert(
+                        AssetEntity(
+                            id = UUID.randomUUID().toString(),
+                            type = type.name,
+                            name = name,
+                            fieldsJson = encodeAssetFields(values),
+                            createdAt = System.currentTimeMillis(),
+                        ),
+                    )
+                }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not save asset", error)
+                Toast.makeText(this@MainActivity, "The asset could not be saved. Check device storage.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun saveInventory(kind: InventoryKind, name: String, values: Map<String, String>) {
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    database.inventoryDao().insert(
+                        InventoryEntity(
+                            id = UUID.randomUUID().toString(),
+                            kind = kind.name,
+                            name = name,
+                            fieldsJson = encodeFields(values),
+                            createdAt = System.currentTimeMillis(),
+                        ),
+                    )
+                }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not save inventory item", error)
+                Toast.makeText(this@MainActivity, "The item could not be saved. Check device storage.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun savePledge(lender: String, values: Map<String, String>) {
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    database.pledgeDao().insert(
+                        PledgeEntity(
+                            id = UUID.randomUUID().toString(),
+                            lender = lender,
+                            itemId = values["item"].orEmpty(),
+                            fieldsJson = encodeFields(values),
+                            createdAt = System.currentTimeMillis(),
+                        ),
+                    )
+                }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not save pledge", error)
+                Toast.makeText(this@MainActivity, "The pledge could not be saved. Check device storage.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun saveBorrower(values: Map<String, String>) {
+        lifecycleScope.launch {
+            try {
+                val borrowerId = UUID.randomUUID().toString()
+                val direction = if (values["direction"] == "Borrowed") "BORROWED" else "LENT"
+                withContext(Dispatchers.IO) {
+                    database.borrowerDao().insert(
+                        BorrowerEntity(
+                            id = borrowerId,
+                            direction = direction,
+                            name = values["name"].orEmpty().trim(),
+                            status = "ACTIVE",
+                            archiveReason = null,
+                            createdAt = System.currentTimeMillis(),
+                        ),
+                    )
+                    database.loanDao().insert(loanFrom(borrowerId, values))
+                }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not save borrower", error)
+                Toast.makeText(this@MainActivity, "The borrower could not be saved. Check device storage.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun saveLoan(borrowerId: String, values: Map<String, String>) {
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) { database.loanDao().insert(loanFrom(borrowerId, values)) }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not save loan", error)
+                Toast.makeText(this@MainActivity, "The loan could not be saved. Check device storage.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun loanFrom(borrowerId: String, values: Map<String, String>): LoanEntity {
+        val principal = parseRupees(values["principal"])
+        return LoanEntity(
+            id = UUID.randomUUID().toString(),
+            borrowerId = borrowerId,
+            principalMinor = principal,
+            outstandingMinor = principal,
+            rate = values["rate"].orEmpty().trim(),
+            startDate = values["start"].orEmpty(),
+            dueDate = values["due"].orEmpty(),
+            status = "OPEN",
+            createdAt = System.currentTimeMillis(),
+        )
+    }
+
+    private fun recordRepayment(loanId: String, amountText: String) {
+        val loan = loans.firstOrNull { it.id == loanId } ?: return
+        val amount = parseRupees(amountText)
+        if (amount <= 0L) {
+            Toast.makeText(this, "Enter the repayment amount.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val left = repaymentOutstanding(loan.outstandingMinor, amount)
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    database.loanDao().update(
+                        loan.copy(outstandingMinor = left, status = if (left == 0L) "CLOSED" else "OPEN"),
+                    )
+                }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not record repayment", error)
+                Toast.makeText(this@MainActivity, "The repayment could not be saved.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun setBorrowerArchived(borrowerId: String, reason: String?) {
+        val borrower = borrowers.firstOrNull { it.id == borrowerId } ?: return
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    database.borrowerDao().update(
+                        borrower.copy(
+                            status = if (reason == null) "ACTIVE" else "ARCHIVED",
+                            archiveReason = reason,
+                        ),
+                    )
+                }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not update borrower", error)
+                Toast.makeText(this@MainActivity, "The change could not be saved.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun saveChit(values: Map<String, String>) {
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    database.chitDao().insert(
+                        ChitEntity(
+                            id = UUID.randomUUID().toString(),
+                            name = values["name"].orEmpty().trim(),
+                            monthly = parseRupees(values["monthly"]),
+                            every = values["every"]?.filter { it.isDigit() }?.toIntOrNull() ?: 1,
+                            paid = values["paid"]?.toIntOrNull() ?: 0,
+                            total = values["total"]?.toIntOrNull() ?: 0,
+                            prize = 0L,
+                            wonMonth = 0,
+                            minBid = values["minBid"]?.toDoubleOrNull() ?: 1.0,
+                            commPct = values["commPct"]?.toDoubleOrNull() ?: 0.0,
+                            bidPct = null,
+                            assumedBid = values["assumedBid"]?.toDoubleOrNull(),
+                            createdAt = System.currentTimeMillis(),
+                        ),
+                    )
+                }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not save chit", error)
+                Toast.makeText(this@MainActivity, "The chit could not be saved. Check device storage.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun markChitPaid(id: String) {
+        val chit = chits.firstOrNull { it.id == id } ?: return
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    database.chitDao().update(chit.copy(paid = (chit.paid + 1).coerceAtMost(chit.total)))
+                }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not record installment", error)
+                Toast.makeText(this@MainActivity, "The installment could not be saved.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun recordChitPrize(id: String, values: Map<String, String>) {
+        val chit = chits.firstOrNull { it.id == id } ?: return
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    database.chitDao().update(
+                        chit.copy(
+                            prize = parseRupees(values["prize"]),
+                            wonMonth = values["installment"]?.toIntOrNull() ?: 0,
+                            bidPct = values["bid"]?.toDoubleOrNull(),
+                        ),
+                    )
+                }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not record prize", error)
+                Toast.makeText(this@MainActivity, "The prize could not be saved.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun savePf(values: Map<String, String>) {
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    database.pfDao().insert(
+                        PfEntity(
+                            id = UUID.randomUUID().toString(),
+                            kind = values["kind"].orEmpty(),
+                            balanceMinor = parseRupees(values["balance"]),
+                            maturity = values["maturity"].orEmpty(),
+                            createdAt = System.currentTimeMillis(),
+                        ),
+                    )
+                }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not save PF account", error)
+                Toast.makeText(this@MainActivity, "The PF account could not be saved.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun adjustPf(id: String, amountText: String, withdraw: Boolean) {
+        val account = pfAccounts.firstOrNull { it.id == id } ?: return
+        val amount = parseRupees(amountText)
+        if (amount <= 0L) {
+            Toast.makeText(this, "Enter the amount.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (withdraw && amount > account.balanceMinor) {
+            Toast.makeText(this, "Withdrawal is more than the balance.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val newBalance = if (withdraw) account.balanceMinor - amount else account.balanceMinor + amount
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) { database.pfDao().update(account.copy(balanceMinor = newBalance)) }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not update PF account", error)
+                Toast.makeText(this@MainActivity, "The change could not be saved.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /**
+     * Records the trade and posts its cash side to the chosen INR account:
+     * a buy is an expense of qty x price plus charges ("Investments");
+     * a sell is income of qty x price less charges ("Investment sale").
+     */
+    private fun saveTrade(values: Map<String, String>) {
+        val account = accounts.firstOrNull { it.account.currency == "INR" && it.account.name == values["account"] }
+        if (account == null) {
+            Toast.makeText(this, "Choose an INR cash account.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val quantity = values["quantity"]?.toDoubleOrNull() ?: 0.0
+                    val priceMinor = parseRupees(values["price"])
+                    val chargesMinor = parseRupees(values["charges"])
+                    val isSell = values["side"] == "Sell"
+                    val gross = Math.round(quantity * priceMinor)
+                    val cashMinor = if (isSell) gross - chargesMinor else gross + chargesMinor
+                    val date = values["date"].orEmpty().ifBlank { LocalDate.now().toString() }
+                    val symbol = values["symbol"].orEmpty().trim()
+                    val category = if (isSell) "Investment sale" else "Investments"
+                    if (cashMinor <= 0L) throw SQLException("Trade cash value must be positive")
+
+                    database.tradeDao().insert(
+                        TradeEntity(
+                            id = UUID.randomUUID().toString(),
+                            symbol = symbol,
+                            side = if (isSell) "SELL" else "BUY",
+                            kind = values["kind"].orEmpty(),
+                            quantity = quantity,
+                            priceMinor = priceMinor,
+                            chargesMinor = chargesMinor,
+                            tradeDate = date,
+                            createdAt = System.currentTimeMillis(),
+                        ),
+                    )
+                    val transactionId = UUID.randomUUID().toString()
+                    val kind = if (isSell) "INCOME" else "EXPENSE"
+                    database.accountDao().addIncomeOrExpense(
+                        transaction = LedgerTransactionEntity(
+                            id = transactionId,
+                            date = date,
+                            description = "${if (isSell) "Sell" else "Buy"} $quantity x $symbol",
+                            kind = kind,
+                            createdAt = System.currentTimeMillis(),
+                            fxRate = null,
+                        ),
+                        postings = listOf(
+                            PostingEntity(
+                                id = UUID.randomUUID().toString(),
+                                transactionId = transactionId,
+                                accountRef = "ACCOUNT:${account.account.id}",
+                                side = if (isSell) "DEBIT" else "CREDIT",
+                                amountMinor = cashMinor,
+                                currency = "INR",
+                            ),
+                            PostingEntity(
+                                id = UUID.randomUUID().toString(),
+                                transactionId = transactionId,
+                                accountRef = CATEGORY_REF_PREFIX + category,
+                                side = if (isSell) "CREDIT" else "DEBIT",
+                                amountMinor = cashMinor,
+                                currency = "INR",
+                            ),
+                        ),
+                    )
+                }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not save trade", error)
+                Toast.makeText(this@MainActivity, "The trade could not be saved.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun setPrice(symbol: String, priceText: String) {
+        val price = parseRupees(priceText)
+        if (price <= 0L) {
+            Toast.makeText(this, "Enter the price now.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    database.symbolPriceDao().upsert(SymbolPriceEntity(symbol = symbol, priceMinor = price))
+                }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not save price", error)
+                Toast.makeText(this@MainActivity, "The price could not be saved.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun saveTransfer(values: Map<String, String>) {
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    database.businessDao().insertTransfer(
+                        BusinessTransferEntity(
+                            id = UUID.randomUUID().toString(),
+                            toName = values["to"].orEmpty().trim(),
+                            amountMinor = parseRupees(values["amount"]),
+                            transferDate = values["date"].orEmpty().ifBlank { LocalDate.now().toString() },
+                            createdAt = System.currentTimeMillis(),
+                            businessId = values["businessId"],
+                        ),
+                    )
+                }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not save business transfer", error)
+                Toast.makeText(this@MainActivity, "The transfer could not be saved.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun saveValuation(values: Map<String, String>) {
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    database.businessDao().insertValuation(
+                        BusinessValuationEntity(
+                            id = UUID.randomUUID().toString(),
+                            amountMinor = parseRupees(values["amount"]),
+                            valuationDate = values["date"].orEmpty().ifBlank { LocalDate.now().toString() },
+                            source = values["source"].orEmpty().trim(),
+                            createdAt = System.currentTimeMillis(),
+                            businessId = values["businessId"],
+                        ),
+                    )
+                }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not save valuation", error)
+                Toast.makeText(this@MainActivity, "The valuation could not be saved.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun saveBusiness(name: String) {
+        val clean = name.trim()
+        if (clean.isEmpty()) {
+            Toast.makeText(this, "Enter the business name.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    database.businessDao().insertBusiness(
+                        BusinessEntity(id = UUID.randomUUID().toString(), name = clean, createdAt = System.currentTimeMillis()),
+                    )
+                }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not save business", error)
+                Toast.makeText(this@MainActivity, "The business could not be saved.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun saveInstallment(values: Map<String, String>) {
+        val account = accounts.firstOrNull { it.account.currency == "INR" && it.account.name == values["account"] }
+        val amount = parseRupees(values["amount"])
+        val count = values["count"]?.trim()?.toIntOrNull() ?: 0
+        if (account == null || amount <= 0L || count < 1) {
+            Toast.makeText(this, "Choose an account, an amount and the number of instalments.", Toast.LENGTH_LONG).show()
+            return
+        }
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    database.installmentDao().insert(
+                        InstallmentEntity(
+                            id = UUID.randomUUID().toString(),
+                            name = values["name"].orEmpty().trim(),
+                            category = values["category"].orEmpty(),
+                            accountId = account.account.id,
+                            installmentMinor = amount,
+                            totalCount = count,
+                            paidCount = 0,
+                            startDate = values["start"].orEmpty().ifBlank { LocalDate.now().toString() },
+                            createdAt = System.currentTimeMillis(),
+                        ),
+                    )
+                }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not save instalment plan", error)
+                Toast.makeText(this@MainActivity, "The instalment plan could not be saved.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** Posts the next instalment as an expense on the plan's account and counts it as paid. */
+    private fun payInstallment(plan: InstallmentEntity) {
+        if (plan.paidCount >= plan.totalCount) return
+        val number = plan.paidCount + 1
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val transactionId = UUID.randomUUID().toString()
+                    database.accountDao().addIncomeOrExpense(
+                        transaction = LedgerTransactionEntity(
+                            id = transactionId,
+                            date = LocalDate.now().toString(),
+                            description = "${plan.name} · instalment $number of ${plan.totalCount}",
+                            kind = "EXPENSE",
+                            createdAt = System.currentTimeMillis(),
+                            fxRate = null,
+                        ),
+                        postings = listOf(
+                            PostingEntity(
+                                id = UUID.randomUUID().toString(),
+                                transactionId = transactionId,
+                                accountRef = "ACCOUNT:${plan.accountId}",
+                                side = "CREDIT",
+                                amountMinor = plan.installmentMinor,
+                                currency = "INR",
+                            ),
+                            PostingEntity(
+                                id = UUID.randomUUID().toString(),
+                                transactionId = transactionId,
+                                accountRef = CATEGORY_REF_PREFIX + plan.category,
+                                side = "DEBIT",
+                                amountMinor = plan.installmentMinor,
+                                currency = "INR",
+                            ),
+                        ),
+                    )
+                    database.installmentDao().setPaid(plan.id, number)
+                }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not pay instalment", error)
+                Toast.makeText(this@MainActivity, "The instalment could not be posted.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun deleteInstallment(id: String) {
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) { database.installmentDao().delete(id) }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not delete instalment plan", error)
+                Toast.makeText(this@MainActivity, "The plan could not be deleted.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun saveSubCategory(parent: String, name: String) {
+        val clean = name.trim()
+        if (clean.isEmpty() || subCategories.any { it.parent == parent && it.name.equals(clean, ignoreCase = true) }) {
+            Toast.makeText(this, "Enter a new sub-category name.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    database.subCategoryDao().insert(
+                        SubCategoryEntity(
+                            id = UUID.randomUUID().toString(),
+                            parent = parent,
+                            name = clean,
+                            createdAt = System.currentTimeMillis(),
+                        ),
+                    )
+                }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not save sub-category", error)
+                Toast.makeText(this@MainActivity, "The sub-category could not be saved.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun deleteSubCategory(id: String) {
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) { database.subCategoryDao().delete(id) }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not delete sub-category", error)
+                Toast.makeText(this@MainActivity, "The sub-category could not be deleted.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** Records a loan as written off. It stops counting as money to come back; no ledger entry is posted. */
+    private fun writeOffLoan(loanId: String, values: Map<String, String>) {
+        val reason = values["reason"].orEmpty().trim()
+        if (reason.isEmpty()) {
+            Toast.makeText(this, "Enter the reason for the write-off.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val date = values["date"].orEmpty().ifBlank { LocalDate.now().toString() }
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) { database.loanDao().writeOff(loanId, date, reason) }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not write off loan", error)
+                Toast.makeText(this@MainActivity, "The write-off could not be saved.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun saveRecurring(draft: RecurringDraft) {
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    database.recurringDao().insert(
+                        RecurringEntity(
+                            id = UUID.randomUUID().toString(),
+                            kind = draft.kind,
+                            name = draft.name.trim(),
+                            category = draft.category,
+                            accountId = draft.accountId,
+                            amountMinor = parseRupees(draft.amountText),
+                            frequency = draft.frequency.name,
+                            startDate = draft.startDate.toString(),
+                            endDate = draft.endDate?.toString(),
+                            lastPostedDate = null,
+                            createdAt = System.currentTimeMillis(),
+                        ),
+                    )
+                }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not save recurring entry", error)
+                Toast.makeText(this@MainActivity, "The recurring entry could not be saved.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** Posts one confirmed due date as a normal entry, then marks that date as confirmed. */
+    private fun confirmRecurring(item: DueItem) {
+        lifecycleScope.launch {
+            try {
+                val rule = item.rule
+                withContext(Dispatchers.IO) {
+                    val transactionId = UUID.randomUUID().toString()
+                    val isIncome = rule.kind == "INCOME"
+                    database.accountDao().addIncomeOrExpense(
+                        transaction = LedgerTransactionEntity(
+                            id = transactionId,
+                            date = item.date.toString(),
+                            description = rule.name,
+                            kind = rule.kind,
+                            createdAt = System.currentTimeMillis(),
+                            fxRate = null,
+                        ),
+                        postings = listOf(
+                            PostingEntity(
+                                id = UUID.randomUUID().toString(),
+                                transactionId = transactionId,
+                                accountRef = "ACCOUNT:${rule.accountId}",
+                                side = if (isIncome) "DEBIT" else "CREDIT",
+                                amountMinor = rule.amountMinor,
+                                currency = "INR",
+                            ),
+                            PostingEntity(
+                                id = UUID.randomUUID().toString(),
+                                transactionId = transactionId,
+                                accountRef = CATEGORY_REF_PREFIX + rule.category,
+                                side = if (isIncome) "CREDIT" else "DEBIT",
+                                amountMinor = rule.amountMinor,
+                                currency = "INR",
+                            ),
+                        ),
+                    )
+                    database.recurringDao().setLastPosted(rule.id, item.date.toString())
+                }
+                loadAccounts()
+                Toast.makeText(this@MainActivity, "Entry posted.", Toast.LENGTH_SHORT).show()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not post recurring entry", error)
+                Toast.makeText(this@MainActivity, "The entry could not be posted. Check device storage.", Toast.LENGTH_LONG).show()
+            } catch (error: IllegalArgumentException) {
+                Log.e(TAG, "Recurring entry was rejected", error)
+                Toast.makeText(this@MainActivity, error.message ?: "The entry is invalid.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun saveBudget(category: String, amountText: String) {
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    database.budgetDao().upsert(
+                        BudgetEntity(
+                            category = category,
+                            limitMinor = parseRupees(amountText),
+                            createdAt = System.currentTimeMillis(),
+                        ),
+                    )
+                }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not save budget", error)
+                Toast.makeText(this@MainActivity, "The budget could not be saved.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun saveObligation(draft: ObligationDraft) {
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    database.obligationDao().upsert(
+                        ObligationEntity(
+                            id = draft.id ?: UUID.randomUUID().toString(),
+                            title = draft.title.trim(),
+                            category = draft.category,
+                            amountMinor = parseRupees(draft.amountText),
+                            cadence = draft.cadence.name,
+                            dueDate = draft.dueDate.toString(),
+                            accountId = draft.accountId,
+                            createdAt = draft.createdAt ?: System.currentTimeMillis(),
+                        ),
+                    )
+                }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not save obligation", error)
+                Toast.makeText(this@MainActivity, "The obligation could not be saved.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** Records the payment as an expense from the obligation's account, then moves the due date on. */
+    private fun payObligation(obligation: ObligationEntity) {
+        val dueText = obligation.dueDate ?: return
+        lifecycleScope.launch {
+            try {
+                val due = LocalDate.parse(dueText)
+                val today = LocalDate.now()
+                withContext(Dispatchers.IO) {
+                    val transactionId = UUID.randomUUID().toString()
+                    database.accountDao().addIncomeOrExpense(
+                        transaction = LedgerTransactionEntity(
+                            id = transactionId,
+                            date = today.toString(),
+                            description = obligation.title,
+                            kind = "EXPENSE",
+                            createdAt = System.currentTimeMillis(),
+                            fxRate = null,
+                        ),
+                        postings = listOf(
+                            PostingEntity(
+                                id = UUID.randomUUID().toString(),
+                                transactionId = transactionId,
+                                accountRef = "ACCOUNT:${obligation.accountId}",
+                                side = "CREDIT",
+                                amountMinor = obligation.amountMinor,
+                                currency = "INR",
+                            ),
+                            PostingEntity(
+                                id = UUID.randomUUID().toString(),
+                                transactionId = transactionId,
+                                accountRef = CATEGORY_REF_PREFIX + obligation.category,
+                                side = "DEBIT",
+                                amountMinor = obligation.amountMinor,
+                                currency = "INR",
+                            ),
+                        ),
+                    )
+                    database.obligationDao().insertEvent(
+                        ObligationEventEntity(
+                            id = UUID.randomUUID().toString(),
+                            obligationId = obligation.id,
+                            kind = "PAID",
+                            eventDate = due.toString(),
+                            reason = null,
+                            createdAt = System.currentTimeMillis(),
+                        ),
+                    )
+                    database.obligationDao().setDue(
+                        obligation.id,
+                        nextDueAfter(due, Cadence.valueOf(obligation.cadence))?.toString(),
+                    )
+                }
+                loadAccounts()
+                Toast.makeText(this@MainActivity, "Payment recorded.", Toast.LENGTH_SHORT).show()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not record payment", error)
+                Toast.makeText(this@MainActivity, "The payment could not be recorded.", Toast.LENGTH_LONG).show()
+            } catch (error: IllegalArgumentException) {
+                Log.e(TAG, "Payment was rejected", error)
+                Toast.makeText(this@MainActivity, error.message ?: "The payment is invalid.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** Skips one due date with a reason. Nothing is posted; the due date moves on. */
+    private fun skipObligation(obligation: ObligationEntity, reason: String) {
+        val dueText = obligation.dueDate ?: return
+        lifecycleScope.launch {
+            try {
+                val due = LocalDate.parse(dueText)
+                withContext(Dispatchers.IO) {
+                    database.obligationDao().insertEvent(
+                        ObligationEventEntity(
+                            id = UUID.randomUUID().toString(),
+                            obligationId = obligation.id,
+                            kind = "SKIPPED",
+                            eventDate = due.toString(),
+                            reason = reason,
+                            createdAt = System.currentTimeMillis(),
+                        ),
+                    )
+                    database.obligationDao().setDue(
+                        obligation.id,
+                        nextDueAfter(due, Cadence.valueOf(obligation.cadence))?.toString(),
+                    )
+                }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not record skip", error)
+                Toast.makeText(this@MainActivity, "The skip could not be recorded.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun startBackup(password: String) {
+        pendingBackupPassword = password
+        createBackupLauncher.launch("ledger-backup-${LocalDate.now()}.abkp")
+    }
+
+    private fun writeEncryptedBackup(uri: Uri, password: String) {
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val json = BackupData.exportJson(database.openHelper.writableDatabase)
+                    val bytes = BackupCrypto.encrypt(json.toString().toByteArray(Charsets.UTF_8), password)
+                    contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                        ?: throw IOException("Cannot write the backup file.")
+                }
+                Toast.makeText(this@MainActivity, "Backup saved.", Toast.LENGTH_SHORT).show()
+            } catch (error: IOException) {
+                Log.e(TAG, "Could not write backup", error)
+                Toast.makeText(this@MainActivity, "The backup could not be saved.", Toast.LENGTH_LONG).show()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not read data for backup", error)
+                Toast.makeText(this@MainActivity, "The backup could not be saved.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun startCsvExport() {
+        exportCsvLauncher.launch("ledger-tables-${LocalDate.now()}.zip")
+    }
+
+    private fun writeCsvZip(uri: Uri) {
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    contentResolver.openOutputStream(uri)?.use { out ->
+                        BackupData.exportCsvZip(database.openHelper.writableDatabase, out)
+                    } ?: throw IOException("Cannot write the CSV file.")
+                }
+                Toast.makeText(this@MainActivity, "CSV exported.", Toast.LENGTH_SHORT).show()
+            } catch (error: IOException) {
+                Log.e(TAG, "Could not export CSV", error)
+                Toast.makeText(this@MainActivity, "The CSV could not be exported.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun pickRestoreFile() {
+        openRestoreLauncher.launch(arrayOf("*/*"))
+    }
+
+    private fun readRestoreFile(uri: Uri) {
+        lifecycleScope.launch {
+            try {
+                val bytes = withContext(Dispatchers.IO) {
+                    contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                        ?: throw IOException("Cannot read the backup file.")
+                }
+                restoreFileState.value = bytes
+                restorePreviewState.value = null
+            } catch (error: IOException) {
+                Log.e(TAG, "Could not read backup file", error)
+                Toast.makeText(this@MainActivity, "The backup file could not be read.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun unlockRestore(password: String) {
+        val bytes = restoreFileState.value ?: return
+        lifecycleScope.launch {
+            try {
+                val preview = withContext(Dispatchers.IO) {
+                    val plain = BackupCrypto.decrypt(bytes, password)
+                    val json = JSONObject(String(plain, Charsets.UTF_8))
+                    BackupData.preview(database.openHelper.writableDatabase, json)
+                }
+                restorePreviewState.value = preview
+            } catch (error: BackupException) {
+                Toast.makeText(this@MainActivity, error.message ?: "The backup cannot be opened.", Toast.LENGTH_LONG).show()
+            } catch (error: JSONException) {
+                Log.e(TAG, "Backup content is damaged", error)
+                Toast.makeText(this@MainActivity, "This backup is damaged.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** Replaces all data in one transaction. If anything fails, the current data is kept. */
+    private fun confirmRestore() {
+        val preview = restorePreviewState.value ?: return
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    BackupData.restore(database.openHelper.writableDatabase, preview.json)
+                }
+                restoreFileState.value = null
+                restorePreviewState.value = null
+                loadAccounts()
+                Toast.makeText(this@MainActivity, "Backup restored.", Toast.LENGTH_SHORT).show()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Restore failed", error)
+                Toast.makeText(this@MainActivity, "The backup could not be restored. Your data was not changed.", Toast.LENGTH_LONG).show()
+            } catch (error: JSONException) {
+                Log.e(TAG, "Restore failed on damaged backup", error)
+                Toast.makeText(this@MainActivity, "The backup could not be restored. Your data was not changed.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun cancelRestore() {
+        restoreFileState.value = null
+        restorePreviewState.value = null
+    }
+
+    private fun saveCustomCategory(category: CustomCategory) {
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    database.customCategoryDao().insert(
+                        CustomCategoryEntity(
+                            name = category.name,
+                            kind = category.kind,
+                            fieldsJson = encodeFields(category.fields),
+                            createdAt = System.currentTimeMillis(),
+                        ),
+                    )
+                }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not save category", error)
+                Toast.makeText(this@MainActivity, "The category could not be saved.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun releasePledge(id: String, values: Map<String, String>) {
+        val pledge = pledges.firstOrNull { it.id == id } ?: return
+        lifecycleScope.launch {
+            try {
+                val fields = decodeAssetFields(pledge.fieldsJson).toMutableMap()
+                fields["status"] = "RELEASED"
+                fields["releaseDate"] = values["date"].orEmpty()
+                fields["releasePrincipal"] = values["principal"].orEmpty()
+                fields["releaseInterest"] = values["interest"].orEmpty()
+                fields["releaseAppraiser"] = values["appraiser"].orEmpty()
+                withContext(Dispatchers.IO) {
+                    database.pledgeDao().updateFields(id, encodeAssetFields(fields))
+                }
+                loadAccounts()
+                Toast.makeText(this@MainActivity, "Pledge released.", Toast.LENGTH_SHORT).show()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not release pledge", error)
+                Toast.makeText(this@MainActivity, "The pledge could not be released.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     private suspend fun loadAccounts() {
         try {
-            val month = YearMonth.now()
-            val dashboardData = withContext(Dispatchers.IO) {
+            val (loadedAccounts, loadedEntries, foreign) = withContext(Dispatchers.IO) {
                 val dao = database.accountDao()
                 Triple(
                     dao.getAccountsWithBalances(),
-                    dao.getMonthlyCashFlow(
-                        startDate = month.atDay(1).toString(),
-                        endDate = month.plusMonths(1).atDay(1).toString(),
-                        currency = "INR",
-                    ),
-                    dao.getRecentEntries(limit = 5),
+                    dao.getEntriesBetween(startDate = "0000-01-01", endDate = "9999-12-31"),
+                    dao.getForeignPostings(),
                 )
             }
             accounts.clear()
-            accounts.addAll(dashboardData.first)
-            monthlyCashFlow = dashboardData.second
-            recentEntries.clear()
-            recentEntries.addAll(dashboardData.third)
+            accounts.addAll(loadedAccounts)
+            entries.clear()
+            entries.addAll(loadedEntries)
+            val loadedAssets = withContext(Dispatchers.IO) { database.assetDao().getAll() }
+            assets.clear()
+            assets.addAll(loadedAssets)
+            val loadedInventory = withContext(Dispatchers.IO) { database.inventoryDao().getAll() }
+            val loadedPledges = withContext(Dispatchers.IO) { database.pledgeDao().getAll() }
+            inventory.clear()
+            inventory.addAll(loadedInventory)
+            pledges.clear()
+            pledges.addAll(loadedPledges)
+            val loadedBorrowers = withContext(Dispatchers.IO) { database.borrowerDao().getAll() }
+            val loadedLoans = withContext(Dispatchers.IO) { database.loanDao().getAll() }
+            borrowers.clear()
+            borrowers.addAll(loadedBorrowers)
+            loans.clear()
+            loans.addAll(loadedLoans)
+            val loadedChits = withContext(Dispatchers.IO) { database.chitDao().getAll() }
+            chits.clear()
+            chits.addAll(loadedChits)
+            val loadedPf = withContext(Dispatchers.IO) { database.pfDao().getAll() }
+            val loadedTrades = withContext(Dispatchers.IO) { database.tradeDao().getAll() }
+            val loadedPrices = withContext(Dispatchers.IO) { database.symbolPriceDao().getAll() }
+            pfAccounts.clear()
+            pfAccounts.addAll(loadedPf)
+            trades.clear()
+            trades.addAll(loadedTrades)
+            prices.clear()
+            prices.addAll(loadedPrices)
+            val loadedBizTransfers = withContext(Dispatchers.IO) { database.businessDao().getTransfers() }
+            val loadedBizValuations = withContext(Dispatchers.IO) { database.businessDao().getValuations() }
+            bizTransfers.clear()
+            bizTransfers.addAll(loadedBizTransfers)
+            bizValuations.clear()
+            bizValuations.addAll(loadedBizValuations)
+            val loadedBusinesses = withContext(Dispatchers.IO) { database.businessDao().getBusinesses() }
+            businesses.clear()
+            businesses.addAll(loadedBusinesses)
+            val loadedRecurring = withContext(Dispatchers.IO) { database.recurringDao().getAll() }
+            recurring.clear()
+            recurring.addAll(loadedRecurring)
+            val loadedInstallments = withContext(Dispatchers.IO) { database.installmentDao().getAll() }
+            installments.clear()
+            installments.addAll(loadedInstallments)
+            val loadedSubs = withContext(Dispatchers.IO) { database.subCategoryDao().getAll() }
+            subCategories.clear()
+            subCategories.addAll(loadedSubs)
+            val loadedBudgets = withContext(Dispatchers.IO) { database.budgetDao().getAll() }
+            budgets.clear()
+            budgets.addAll(loadedBudgets)
+            val loadedObligations = withContext(Dispatchers.IO) { database.obligationDao().getAll() }
+            obligations.clear()
+            obligations.addAll(loadedObligations)
+            val loadedCategories = withContext(Dispatchers.IO) { database.customCategoryDao().getAll() }
+            CustomCategories.items.clear()
+            CustomCategories.items.addAll(
+                loadedCategories.map { CustomCategory(it.name, it.kind, decodeFields(it.fieldsJson)) },
+            )
+            netWorthInput = NetWorthInput(
+                accounts = loadedAccounts,
+                foreign = foreign,
+                entries = loadedEntries,
+                assets = loadedAssets,
+                inventory = loadedInventory,
+                pledges = loadedPledges,
+                borrowers = loadedBorrowers,
+                loans = loadedLoans,
+                pf = loadedPf,
+                trades = loadedTrades,
+                prices = loadedPrices.associate { it.symbol to it.priceMinor },
+                businesses = loadedBusinesses,
+                bizTransfers = loadedBizTransfers,
+                bizValuations = loadedBizValuations,
+            )
             storageError = null
         } catch (error: SQLException) {
             Log.e(TAG, "Could not load accounts", error)
@@ -220,26 +1584,31 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun saveIncomeOrExpense(
-        accountId: String,
+    /** Saves a money-in or money-out entry posted against a category (EXTERNAL:CATEGORY:<name>). */
+    private fun saveCategoryEntry(
         kind: String,
-        amount: Money,
+        category: String,
+        accountId: String,
+        amountText: String,
+        date: LocalDate,
         description: String,
+        fxRate: String?,
     ) {
         lifecycleScope.launch {
-            entryError = null
-            isSavingEntry = true
             try {
+                val currency = accounts.firstOrNull { it.account.id == accountId }?.account?.currency ?: "INR"
+                val amount = Money.fromDecimal(BigDecimal(amountText), currency)
                 withContext(Dispatchers.IO) {
                     val transactionId = UUID.randomUUID().toString()
                     val isIncome = kind == "INCOME"
                     database.accountDao().addIncomeOrExpense(
                         transaction = LedgerTransactionEntity(
                             id = transactionId,
-                            date = LocalDate.now().toString(),
+                            date = date.toString(),
                             description = description.trim(),
                             kind = kind,
                             createdAt = System.currentTimeMillis(),
+                            fxRate = if (currency == "INR") null else fxRate,
                         ),
                         postings = listOf(
                             PostingEntity(
@@ -253,7 +1622,7 @@ class MainActivity : ComponentActivity() {
                             PostingEntity(
                                 id = UUID.randomUUID().toString(),
                                 transactionId = transactionId,
-                                accountRef = "EXTERNAL:$kind",
+                                accountRef = CATEGORY_REF_PREFIX + category,
                                 side = if (isIncome) "CREDIT" else "DEBIT",
                                 amountMinor = amount.minor,
                                 currency = amount.currency,
@@ -262,102 +1631,190 @@ class MainActivity : ComponentActivity() {
                     )
                 }
                 loadAccounts()
-                entryError = "Entry saved."
+                Toast.makeText(this@MainActivity, "Entry saved.", Toast.LENGTH_SHORT).show()
             } catch (error: SQLException) {
-                Log.e(TAG, "Could not save income or expense", error)
-                entryError = "The entry could not be saved. Check device storage and try again."
+                Log.e(TAG, "Could not save entry", error)
+                Toast.makeText(this@MainActivity, "The entry could not be saved. Check device storage.", Toast.LENGTH_LONG).show()
             } catch (error: IllegalArgumentException) {
-                Log.e(TAG, "Income or expense entry was rejected", error)
-                entryError = error.message ?: "The entry is invalid. Check the details and try again."
+                Log.e(TAG, "Entry was rejected", error)
+                Toast.makeText(this@MainActivity, error.message ?: "The entry is invalid.", Toast.LENGTH_LONG).show()
             } catch (error: SecureStorageException) {
                 Log.e(TAG, "Secure database is unavailable", error)
-                entryError = error.message
-            } finally {
-                isSavingEntry = false
+                Toast.makeText(this@MainActivity, error.message ?: "Secure storage is unavailable.", Toast.LENGTH_LONG).show()
             }
         }
     }
 
     private companion object {
         const val TAG = "AccountBook"
+        const val PREFS = "account_book"
+        const val KEY_FINGERPRINT_LOCK = "fingerprint_lock"
+        const val KEY_THEME_MODE = "theme_mode"
+        const val KEY_AUTO_LOCK_MINUTES = "auto_lock_minutes"
+        const val KEY_BLOCK_CAPTURE = "block_capture"
     }
 }
 
-@androidx.compose.runtime.Composable
+@Composable
 private fun AccountBookScreen(
     accounts: List<AccountWithBalance>,
+    entries: List<EntryRow>,
     isLoading: Boolean,
     storageError: String?,
-    selectedScreen: AppScreen,
-    onSelectScreen: (AppScreen) -> Unit,
-    onSaveAccount: (String, AccountType, Money) -> Unit,
-    monthlyCashFlow: MonthlyCashFlow,
-    recentEntries: List<RecentEntry>,
-    entryError: String?,
-    isSavingEntry: Boolean,
-    onSaveEntry: (String, String, Money, String) -> Unit,
-    onClearEntryMessage: () -> Unit,
+    locked: Boolean,
+    lockMessage: String,
+    period: PeriodState,
+    report: NetWorthReport?,
+    businesses: List<BusinessEntity>,
+    onSaveBusiness: (String) -> Unit,
+    installments: List<InstallmentEntity>,
+    onSaveInstallment: (Map<String, String>) -> Unit,
+    onPayInstallment: (InstallmentEntity) -> Unit,
+    onDeleteInstallment: (String) -> Unit,
+    subCategories: List<SubCategoryEntity>,
+    onSaveSubCategory: (String, String) -> Unit,
+    onDeleteSubCategory: (String) -> Unit,
+    onWriteOffLoan: (String, Map<String, String>) -> Unit,
+    onAuthenticate: () -> Unit,
+    onSaveAccount: (String, AccountType, Money, String?) -> Unit,
+    onLockChoice: (Boolean) -> Unit,
+    onSaveCategoryEntry: (String, String, String, String, LocalDate, String, String?) -> Unit,
+    assets: List<AssetEntity>,
+    onSaveAsset: (AssetType, String, Map<String, String>) -> Unit,
+    inventory: List<InventoryEntity>,
+    pledges: List<PledgeEntity>,
+    onSaveInventory: (InventoryKind, String, Map<String, String>) -> Unit,
+    onSavePledge: (String, Map<String, String>) -> Unit,
+    borrowers: List<BorrowerEntity>,
+    loans: List<LoanEntity>,
+    onSaveBorrower: (Map<String, String>) -> Unit,
+    onSaveLoan: (String, Map<String, String>) -> Unit,
+    onRepay: (String, String) -> Unit,
+    onArchive: (String, String) -> Unit,
+    onReopen: (String) -> Unit,
+    chits: List<ChitEntity>,
+    onSaveChit: (Map<String, String>) -> Unit,
+    onMarkChitPaid: (String) -> Unit,
+    onRecordPrize: (String, Map<String, String>) -> Unit,
+    pfAccounts: List<PfEntity>,
+    onSavePf: (Map<String, String>) -> Unit,
+    onAdjustPf: (String, String, Boolean) -> Unit,
+    trades: List<TradeEntity>,
+    prices: List<SymbolPriceEntity>,
+    onSaveTrade: (Map<String, String>) -> Unit,
+    onSetPrice: (String, String) -> Unit,
+    bizTransfers: List<BusinessTransferEntity>,
+    bizValuations: List<BusinessValuationEntity>,
+    onSaveTransfer: (Map<String, String>) -> Unit,
+    onSaveValuation: (Map<String, String>) -> Unit,
+    recurring: List<RecurringEntity>,
+    onSaveRecurring: (RecurringDraft) -> Unit,
+    onConfirmRecurring: (DueItem) -> Unit,
+    budgets: List<BudgetEntity>,
+    onSaveBudget: (String, String) -> Unit,
+    obligations: List<ObligationEntity>,
+    onSaveObligation: (ObligationDraft) -> Unit,
+    onPayObligation: (ObligationEntity) -> Unit,
+    onSkipObligation: (ObligationEntity, String) -> Unit,
+    backup: BackupUi,
+    lockOn: Boolean,
+    onSetLock: (Boolean) -> Unit,
+    onLockNow: () -> Unit,
+    onSaveCategory: (CustomCategory) -> Unit,
+    themeMode: ThemeMode,
+    onSetTheme: (ThemeMode) -> Unit,
+    autoLockMinutes: Int,
+    onSetAutoLock: (Int) -> Unit,
+    blockCapture: Boolean,
+    onSetBlockCapture: (Boolean) -> Unit,
+    onDeleteBudget: (String) -> Unit,
+    onDeleteObligation: (String) -> Unit,
+    onReleasePledge: (String, Map<String, String>) -> Unit,
 ) {
-    MaterialTheme {
-        Surface(
-            modifier = Modifier
-                .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing),
-        ) {
-            when {
-                isLoading -> LoadingScreen()
-                storageError != null -> StorageErrorScreen(storageError)
-                accounts.isEmpty() -> AccountSetupScreen(onSaveAccount)
-                else -> Scaffold(
-                    bottomBar = {
-                        NavigationBar {
-                            AppScreen.entries.forEach { screen ->
-                                NavigationBarItem(
-                                    selected = selectedScreen == screen,
-                                    onClick = { onSelectScreen(screen) },
-                                    icon = {
-                                        Icon(
-                                            imageVector = when (screen) {
-                                                AppScreen.HOME -> Icons.Filled.Home
-                                                AppScreen.ACCOUNTS -> Icons.AutoMirrored.Filled.List
-                                            },
-                                            contentDescription = screen.label,
-                                        )
-                                    },
-                                    label = { Text(screen.label) },
-                                )
-                            }
-                        }
-                    },
-                ) { contentPadding ->
-                    when (selectedScreen) {
-                        AppScreen.HOME -> HomeScreen(
-                            accounts = accounts,
-                            monthlyCashFlow = monthlyCashFlow,
-                            recentEntries = recentEntries,
-                            entryError = entryError,
-                            isSavingEntry = isSavingEntry,
-                            onSaveEntry = onSaveEntry,
-                            onClearEntryMessage = onClearEntryMessage,
-                            modifier = Modifier.padding(contentPadding),
-                        )
-                        AppScreen.ACCOUNTS -> AccountsScreen(
-                            accounts = accounts,
-                            onSaveAccount = onSaveAccount,
-                            onViewHome = { onSelectScreen(AppScreen.HOME) },
-                            modifier = Modifier.padding(contentPadding),
-                        )
-                    }
-                }
-            }
-        }
+    when {
+        locked -> LockScreen(message = lockMessage, onAuthenticate = onAuthenticate)
+        isLoading -> LoadingScreen()
+        storageError != null -> StorageErrorScreen(storageError)
+        accounts.isEmpty() -> AccountSetupScreen(
+            onSaveAccount = onSaveAccount,
+            isFirstAccount = true,
+            onLockChoice = onLockChoice,
+        )
+        else -> AppShell(
+            accounts = accounts,
+            entries = entries,
+            period = period,
+            netWorthMinor = report?.netWorthMinor ?: 0L,
+            report = report,
+            businesses = businesses,
+            onSaveBusiness = onSaveBusiness,
+            installments = installments,
+            onSaveInstallment = onSaveInstallment,
+            onPayInstallment = onPayInstallment,
+            onDeleteInstallment = onDeleteInstallment,
+            subCategories = subCategories,
+            onSaveSubCategory = onSaveSubCategory,
+            onDeleteSubCategory = onDeleteSubCategory,
+            onWriteOffLoan = onWriteOffLoan,
+            assets = assets,
+            onSaveAsset = onSaveAsset,
+            inventory = inventory,
+            pledges = pledges,
+            onSaveInventory = onSaveInventory,
+            onSavePledge = onSavePledge,
+            borrowers = borrowers,
+            loans = loans,
+            onSaveBorrower = onSaveBorrower,
+            onSaveLoan = onSaveLoan,
+            onRepay = onRepay,
+            onArchive = onArchive,
+            onReopen = onReopen,
+            chits = chits,
+            onSaveChit = onSaveChit,
+            onMarkChitPaid = onMarkChitPaid,
+            onRecordPrize = onRecordPrize,
+            pfAccounts = pfAccounts,
+            onSavePf = onSavePf,
+            onAdjustPf = onAdjustPf,
+            trades = trades,
+            prices = prices,
+            onSaveTrade = onSaveTrade,
+            onSetPrice = onSetPrice,
+            bizTransfers = bizTransfers,
+            bizValuations = bizValuations,
+            onSaveTransfer = onSaveTransfer,
+            onSaveValuation = onSaveValuation,
+            recurring = recurring,
+            onSaveRecurring = onSaveRecurring,
+            onConfirmRecurring = onConfirmRecurring,
+            budgets = budgets,
+            onSaveBudget = onSaveBudget,
+            obligations = obligations,
+            onSaveObligation = onSaveObligation,
+            onPayObligation = onPayObligation,
+            onSkipObligation = onSkipObligation,
+            backup = backup,
+            lockOn = lockOn,
+            onSetLock = onSetLock,
+            onLockNow = onLockNow,
+            onSaveCategory = onSaveCategory,
+            themeMode = themeMode,
+            onSetTheme = onSetTheme,
+            autoLockMinutes = autoLockMinutes,
+            onSetAutoLock = onSetAutoLock,
+            blockCapture = blockCapture,
+            onSetBlockCapture = onSetBlockCapture,
+            onDeleteBudget = onDeleteBudget,
+            onDeleteObligation = onDeleteObligation,
+            onReleasePledge = onReleasePledge,
+            accountsContent = {
+                AccountsScreen(accounts = accounts, onSaveAccount = onSaveAccount)
+            },
+            onSaveCategoryEntry = onSaveCategoryEntry,
+        )
     }
 }
 
-private enum class AppScreen(val label: String) {
-    HOME("Home"),
-    ACCOUNTS("Accounts"),
-}
 
 @androidx.compose.runtime.Composable
 private fun LoadingScreen() {
@@ -385,8 +1842,15 @@ private fun StorageErrorScreen(message: String) {
 }
 
 @androidx.compose.runtime.Composable
-private fun AccountSetupScreen(onSaveAccount: (String, AccountType, Money) -> Unit) {
+private fun AccountSetupScreen(
+    onSaveAccount: (String, AccountType, Money, String?) -> Unit,
+    isFirstAccount: Boolean = false,
+    onLockChoice: (Boolean) -> Unit = {},
+) {
     var name by rememberSaveable { mutableStateOf("") }
+    var fingerprintLock by rememberSaveable { mutableStateOf(true) }
+    var currency by rememberSaveable { mutableStateOf("INR") }
+    var rateText by rememberSaveable { mutableStateOf("") }
     var openingBalanceText by rememberSaveable { mutableStateOf("") }
     var selectedType by rememberSaveable { mutableStateOf(AccountType.BANK_SAVINGS) }
     var typeMenuExpanded by remember { mutableStateOf(false) }
@@ -441,10 +1905,25 @@ private fun AccountSetupScreen(onSaveAccount: (String, AccountType, Money) -> Un
                 }
             }
         }
+        Column(modifier = Modifier.padding(top = 16.dp)) {
+            Text("Currency", style = MaterialTheme.typography.labelLarge)
+            Row(
+                modifier = Modifier.padding(top = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf("INR", "USD").forEach { code ->
+                    FilterChip(
+                        selected = currency == code,
+                        onClick = { currency = code; validationMessage = null },
+                        label = { Text(code) },
+                    )
+                }
+            }
+        }
         OutlinedTextField(
             value = openingBalanceText,
             onValueChange = { openingBalanceText = it; validationMessage = null },
-            label = { Text("Opening balance (INR)") },
+            label = { Text("Opening balance ($currency)") },
             placeholder = { Text("0.00") },
             supportingText = { Text("Optional. You can start with zero.") },
             singleLine = true,
@@ -453,6 +1932,37 @@ private fun AccountSetupScreen(onSaveAccount: (String, AccountType, Money) -> Un
                 .fillMaxWidth()
                 .padding(top = 12.dp),
         )
+        if (currency == "USD") {
+            OutlinedTextField(
+                value = rateText,
+                onValueChange = { rateText = it; validationMessage = null },
+                label = { Text("USD to INR rate") },
+                placeholder = { Text("e.g. 83.50") },
+                supportingText = { Text("Used to show this account in rupees for net worth.") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp),
+            )
+        }
+        if (isFirstAccount) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Lock app with fingerprint", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        "Asks for your fingerprint or screen lock each time you open the app.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Switch(checked = fingerprintLock, onCheckedChange = { fingerprintLock = it })
+            }
+        }
         validationMessage?.let {
             Text(
                 text = it,
@@ -473,7 +1983,7 @@ private fun AccountSetupScreen(onSaveAccount: (String, AccountType, Money) -> Un
                     } else {
                         BigDecimal(openingBalanceText.trim())
                     }
-                    Money.fromDecimal(amount, "INR")
+                    Money.fromDecimal(amount, currency)
                 } catch (_: NumberFormatException) {
                     validationMessage = "Enter a valid opening balance."
                     return@Button
@@ -485,8 +1995,14 @@ private fun AccountSetupScreen(onSaveAccount: (String, AccountType, Money) -> Un
                     validationMessage = "That opening balance is too large."
                     return@Button
                 }
+                val rate = if (currency == "USD") rateText.trim() else null
+                if (currency == "USD" && rate?.toBigDecimalOrNull()?.signum() != 1) {
+                    validationMessage = "Enter the USD to INR rate."
+                    return@Button
+                }
                 isSaving = true
-                onSaveAccount(cleanName, selectedType, openingBalance)
+                if (isFirstAccount) onLockChoice(fingerprintLock)
+                onSaveAccount(cleanName, selectedType, openingBalance, rate)
             },
             enabled = !isSaving,
             modifier = Modifier
@@ -501,16 +2017,15 @@ private fun AccountSetupScreen(onSaveAccount: (String, AccountType, Money) -> Un
 @androidx.compose.runtime.Composable
 private fun AccountsScreen(
     accounts: List<AccountWithBalance>,
-    onSaveAccount: (String, AccountType, Money) -> Unit,
-    onViewHome: () -> Unit,
+    onSaveAccount: (String, AccountType, Money, String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var isAddingAccount by rememberSaveable { mutableStateOf(false) }
     if (isAddingAccount) {
-        AccountSetupScreen { name, type, openingBalance ->
-            onSaveAccount(name, type, openingBalance)
+        AccountSetupScreen(onSaveAccount = { name, type, openingBalance, fxRate ->
+            onSaveAccount(name, type, openingBalance, fxRate)
             isAddingAccount = false
-        }
+        })
         return
     }
     Column(
@@ -524,14 +2039,8 @@ private fun AccountsScreen(
             modifier = Modifier.padding(top = 6.dp, bottom = 20.dp),
             style = MaterialTheme.typography.bodyLarge,
         )
-        OutlinedButton(
-            onClick = onViewHome,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 16.dp),
-        ) {
-            Text("Go to Home")
-        }
+        NetWorthToggle(NetWorthModules.ACCOUNTS, "Bank and cash accounts in net worth")
+        NetWorthToggle(NetWorthModules.SECURITY, "Security deposits in net worth")
         LazyColumn(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -576,306 +2085,6 @@ private fun AccountsScreen(
     }
 }
 
-@androidx.compose.runtime.Composable
-private fun HomeScreen(
-    accounts: List<AccountWithBalance>,
-    monthlyCashFlow: MonthlyCashFlow,
-    recentEntries: List<RecentEntry>,
-    entryError: String?,
-    isSavingEntry: Boolean,
-    onSaveEntry: (String, String, Money, String) -> Unit,
-    onClearEntryMessage: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    var selectedType by rememberSaveable { mutableStateOf("EXPENSE") }
-    var selectedAccountId by rememberSaveable { mutableStateOf(accounts.first().account.id) }
-    var accountMenuExpanded by remember { mutableStateOf(false) }
-    var amountText by rememberSaveable { mutableStateOf("") }
-    var description by rememberSaveable { mutableStateOf("") }
-    var validationMessage by remember { mutableStateOf<String?>(null) }
-    val selectedAccount = accounts.firstOrNull { it.account.id == selectedAccountId } ?: accounts.first()
-    val inrAccounts = accounts.filter { it.account.currency == "INR" }
-    val netWorthMinor = inrAccounts.sumOf { it.balanceMinor }
-    val pieSegments = inrAccounts
-        .filter { it.balanceMinor > 0L }
-        .map { it.account.name to it.balanceMinor }
-
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 24.dp, vertical = 32.dp)
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text("Home", style = MaterialTheme.typography.headlineMedium)
-        Text("Net worth (accounts only)", style = MaterialTheme.typography.titleMedium)
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-        ) {
-            Column(modifier = Modifier.padding(18.dp)) {
-                Text(
-                    "INR ${formatMinorUnits(netWorthMinor)}",
-                    style = MaterialTheme.typography.headlineMedium,
-                )
-                Text(
-                    "Based on account balances; assets, investments, and loans are not included yet.",
-                    modifier = Modifier.padding(top = 6.dp),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-        }
-
-        Text(
-            "${YearMonth.now().month.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.ENGLISH)} income and expenses",
-            style = MaterialTheme.typography.titleMedium,
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            CashFlowCard(
-                title = "Income",
-                amountMinor = monthlyCashFlow.incomeMinor,
-                modifier = Modifier.weight(1f),
-            )
-            CashFlowCard(
-                title = "Expenses",
-                amountMinor = monthlyCashFlow.expenseMinor,
-                modifier = Modifier.weight(1f),
-            )
-        }
-
-        Text("Account balance breakdown", style = MaterialTheme.typography.titleMedium)
-        if (pieSegments.isEmpty()) {
-            Text("No positive INR balances to chart yet.")
-        } else {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                AccountPieChart(pieSegments, Modifier.size(148.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val chartTotal = pieSegments.sumOf { it.second }.toDouble()
-                    pieSegments.forEachIndexed { index, (name, amount) ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(10.dp)
-                                    .background(pieChartColors[index % pieChartColors.size], CircleShape),
-                            )
-                            Text(
-                                "$name · ${"%.0f".format(amount / chartTotal * 100)}%",
-                                modifier = Modifier.padding(start = 6.dp),
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        Text("Recent activity", style = MaterialTheme.typography.titleMedium)
-        if (recentEntries.isEmpty()) {
-            Text("No income or expenses recorded yet.")
-        } else {
-            recentEntries.forEach { entry ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(entry.description, style = MaterialTheme.typography.bodyMedium)
-                        Text(
-                            "${entry.date} · ${entry.kind.lowercase().replaceFirstChar(Char::uppercase)}",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                    val sign = if (entry.kind == "INCOME") "+" else "-"
-                    Text("$sign${entry.currency} ${formatMinorUnits(entry.amountMinor)}")
-                }
-            }
-        }
-
-        Text(
-            "Add income or expense",
-            style = MaterialTheme.typography.headlineSmall,
-        )
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            listOf("EXPENSE" to "Expense", "INCOME" to "Income").forEach { (kind, label) ->
-                if (selectedType == kind) {
-                    Button(
-                        onClick = {
-                            selectedType = kind
-                            validationMessage = null
-                            onClearEntryMessage()
-                        },
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text(label)
-                    }
-                } else {
-                    OutlinedButton(
-                        onClick = {
-                            selectedType = kind
-                            validationMessage = null
-                            onClearEntryMessage()
-                        },
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text(label)
-                    }
-                }
-            }
-        }
-
-        OutlinedButton(
-            onClick = { accountMenuExpanded = true },
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text("Account: ${selectedAccount.account.name} (${selectedAccount.account.currency})")
-        }
-        DropdownMenu(
-            expanded = accountMenuExpanded,
-            onDismissRequest = { accountMenuExpanded = false },
-        ) {
-            accounts.forEach { row ->
-                DropdownMenuItem(
-                    text = { Text("${row.account.name} (${row.account.currency})") },
-                    onClick = {
-                        selectedAccountId = row.account.id
-                        accountMenuExpanded = false
-                        onClearEntryMessage()
-                    },
-                )
-            }
-        }
-        OutlinedTextField(
-            value = amountText,
-            onValueChange = {
-                amountText = it
-                validationMessage = null
-                onClearEntryMessage()
-            },
-            label = { Text("Amount (${selectedAccount.account.currency})") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-            value = description,
-            onValueChange = {
-                description = it
-                validationMessage = null
-                onClearEntryMessage()
-            },
-            label = { Text("Description") },
-            placeholder = { Text(if (selectedType == "INCOME") "e.g. Salary" else "e.g. Groceries") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        validationMessage?.let { message ->
-            Text(message, color = MaterialTheme.colorScheme.error)
-        }
-        entryError?.let { message ->
-            Text(
-                message,
-                color = if (message == "Entry saved.") {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.error
-                },
-            )
-        }
-        Button(
-            enabled = !isSavingEntry,
-            onClick = {
-                val parsedAmount = try {
-                    Money.fromDecimal(BigDecimal(amountText.trim()), selectedAccount.account.currency)
-                } catch (_: NumberFormatException) {
-                    validationMessage = "Enter a valid amount."
-                    return@Button
-                } catch (_: IllegalArgumentException) {
-                    validationMessage = "Enter a supported account currency and valid amount."
-                    return@Button
-                } catch (_: ArithmeticException) {
-                    validationMessage = "That amount is too large."
-                    return@Button
-                }
-                if (parsedAmount.minor <= 0L) {
-                    validationMessage = "Amount must be greater than zero."
-                } else if (description.isBlank()) {
-                    validationMessage = "Enter a description."
-                } else {
-                    validationMessage = null
-                    onSaveEntry(selectedAccount.account.id, selectedType, parsedAmount, description.trim())
-                    amountText = ""
-                    description = ""
-                }
-            },
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(if (isSavingEntry) "Saving..." else "Save entry")
-        }
-
-        Text(
-            "${accounts.size} accounts available",
-            style = MaterialTheme.typography.bodyLarge,
-        )
-    }
-}
-
-@androidx.compose.runtime.Composable
-private fun CashFlowCard(title: String, amountMinor: Long, modifier: Modifier = Modifier) {
-    Card(modifier = modifier) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Text(title, style = MaterialTheme.typography.labelLarge)
-            Text(
-                "INR ${formatMinorUnits(amountMinor)}",
-                modifier = Modifier.padding(top = 4.dp),
-                style = MaterialTheme.typography.titleMedium,
-            )
-        }
-    }
-}
-
-@androidx.compose.runtime.Composable
-private fun AccountPieChart(segments: List<Pair<String, Long>>, modifier: Modifier = Modifier) {
-    val total = segments.sumOf { it.second }.toDouble()
-    Canvas(modifier = modifier) {
-        var startAngle = -90f
-        val diameter = minOf(size.width, size.height)
-        val topLeft = Offset((size.width - diameter) / 2f, (size.height - diameter) / 2f)
-        val chartSize = Size(diameter, diameter)
-        segments.forEachIndexed { index, (_, amount) ->
-            val sweepAngle = (amount.toDouble() / total * 360.0).toFloat()
-            drawArc(
-                color = pieChartColors[index % pieChartColors.size],
-                startAngle = startAngle,
-                sweepAngle = sweepAngle,
-                useCenter = true,
-                topLeft = topLeft,
-                size = chartSize,
-            )
-            startAngle += sweepAngle
-        }
-    }
-}
-
-private val pieChartColors = listOf(
-    Color(0xFF315C72),
-    Color(0xFFD17A43),
-    Color(0xFF5C8D68),
-    Color(0xFF9873A6),
-    Color(0xFFC5A54A),
-    Color(0xFF507CA8),
-)
 
 private fun formatMinorUnits(minor: Long): String {
     val value = BigDecimal.valueOf(minor, 2).setScale(2)

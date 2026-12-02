@@ -253,3 +253,24 @@ Record every assumption or choice made during the build. Format:
 - Obligation reminder lead days: default 7 days is a placeholder. What lead time do you want for property tax and insurance?
 - Is the cost basis (transfers in, less reversals) an acceptable default business value until you enter a valuation?
 - "Bank account with" (your message was cut off): did you mean interest tracking, a joint account, or something else? Reply and I'll update the spec.
+
+## Android port decisions (ledger-app)
+
+- Unlock uses BiometricPrompt with BIOMETRIC_STRONG or DEVICE_CREDENTIAL, so there is no separate app PIN. The activity is a FragmentActivity for this reason.
+- If the phone has no fingerprint and no screen lock, the app opens without a prompt. This is a security tradeoff; revisit before release (option: block use until a screen lock is set).
+- When the lock is on, the app locks after it has been away for the auto-lock time (Settings; default 5 minutes, "Immediately" locks every time). Lock now is in Settings.
+- Category entries post to `EXTERNAL:CATEGORY:<name>`. Legacy `EXTERNAL:INCOME` / `EXTERNAL:EXPENSE` rows display as "Other income" / "Other".
+- Amounts are totalled in INR only for now; other currencies are stored but not summed.
+- Dependency injection is manual (constructed in MainActivity), not Hilt, to keep the build small.
+
+## Prototype port decisions (items 1–14)
+- Money is stored as paise (`Long`); parsing uses `parseRupees` (HALF_EVEN). Trades, business transfers and inventory are INR. Only the funded trading account is USD, with a rate per entry.
+- Recurring entries post only after the user confirms each due date. The prototype text says so; its code posted automatically.
+- Reminders are calculated from the data each time, not stored. Lead time is 7 days.
+- Budget spending is read from the ledger for the current month (the prototype used fixed demo numbers).
+- Paying an obligation posts an expense from its account and moves the due date by its cadence. Skipping records a reason and posts nothing.
+- Backup file: magic `ABK1`, PBKDF2-HMAC-SHA256 (210,000 iterations), AES-256-GCM. Contents are every table as JSON. Restore needs the same database version and replaces all data in one transaction. There are no attachments in this app.
+- CSV export is plain text, not encrypted. The screen says so.
+- Custom categories store their fields as JSON. Builder field types map onto the four stored field kinds (amount, date, text, choice). Every custom category needs an amount field.
+- Dark theme follows the phone by default; the user can choose light or dark in Settings.
+- The screenshot block (`FLAG_SECURE`) is on by default, as in the prototype.

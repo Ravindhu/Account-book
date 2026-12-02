@@ -1,0 +1,147 @@
+package com.example.ledgerapp.ui
+
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.ledgerapp.data.AccountWithBalance
+import com.example.ledgerapp.data.EntryRow
+import com.example.ledgerapp.networth.NetWorthReport
+
+/** Amount in INR paise: rupees as-is, or the foreign amount times the rate typed on the entry. */
+val EntryRow.inrMinor: Long
+    get() = toInrMinor(amountMinor, currency, fxRate)
+import java.time.LocalDate
+
+private val UnspentColor = Color(0xFFE3E7EE)
+
+/** Rows whose date falls inside [range]. Dates are stored as ISO yyyy-MM-dd. */
+fun entriesInRange(entries: List<EntryRow>, range: DateRange): List<EntryRow> =
+    entries.filter { range.contains(LocalDate.parse(it.date)) }
+
+/** Expense categories as slices of income, plus the part of income left unspent. */
+fun buildPieSlices(rows: List<EntryRow>, income: Long, expense: Long): List<PieSlice> {
+    val byCategory = rows.filter { it.kind == "EXPENSE" }
+        .groupBy { categoryName(it.categoryRef.orEmpty(), it.kind) }
+        .map { (name, list) -> name to list.sumOf { it.inrMinor } }
+        .sortedByDescending { it.second }
+    val slices = byCategory
+        .mapIndexed { i, (name, value) -> PieSlice(name, value, SliceColors[i % SliceColors.size]) }
+        .toMutableList()
+    val unspent = income - expense
+    if (unspent > 0L) slices += PieSlice("Unspent", unspent, UnspentColor, unspent = true)
+    return slices
+}
+
+@Composable
+fun HomeContent(
+    accounts: List<AccountWithBalance>,
+    entries: List<EntryRow>,
+    period: PeriodState,
+    netWorthMinor: Long,
+    report: NetWorthReport?,
+    onOpenFlow: (String) -> Unit,
+    onOpenNetWorth: () -> Unit = {},
+    dueCount: Int = 0,
+    onReviewDue: () -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
+    val inPeriod = entriesInRange(entries, period.range())
+    val income = inPeriod.filter { it.kind == "INCOME" }.sumOf { it.inrMinor }
+    val expense = inPeriod.filter { it.kind == "EXPENSE" }.sumOf { it.inrMinor }
+    val slices = buildPieSlices(inPeriod, income, expense)
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (dueCount > 0) {
+            AppCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "$dueCount recurring ${if (dueCount == 1) "entry" else "entries"} to confirm",
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        MutedText("Check each due date before it is posted.")
+                    }
+                    TextButton(onClick = onReviewDue) { Text("Review") }
+                }
+            }
+        }
+        AppCard {
+            MutedText("Net worth")
+            Text(
+                formatInr(netWorthMinor),
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                MutedText("Liquidity ${formatInr(report?.liquidityMinor ?: 0L)}", modifier = Modifier.weight(1f))
+                TextButton(onClick = onOpenNetWorth) { Text("Full report") }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            StatTile("Money in", income, IncomeGreen, Modifier.weight(1f)) { onOpenFlow("INCOME") }
+            StatTile("Money out", expense, ExpenseRed, Modifier.weight(1f)) { onOpenFlow("EXPENSE") }
+        }
+        PeriodBar(period)
+        HomeChartsCard(
+            slices = slices,
+            income = income,
+            pieSubtitle = "${period.label()} · slices are % of income",
+            months = report?.months.orEmpty(),
+        )
+        AppCard {
+            Text("Recent entries", fontWeight = FontWeight.SemiBold)
+            if (inPeriod.isEmpty()) MutedText("No entries in this period.")
+            inPeriod.take(5).forEach { EntryLine(it) }
+        }
+    }
+}
+
+@Composable
+fun EntryLine(row: EntryRow) {
+    val isIncome = row.kind == "INCOME"
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                row.description.substringBefore(" · "),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            MutedText(
+                row.date + if (row.currency == "INR") "" else " · ${row.currency} ${"%.2f".format(row.amountMinor / 100.0)}",
+            )
+        }
+        Text(
+            (if (isIncome) "+" else "-") + formatInr(row.inrMinor),
+            color = if (isIncome) IncomeGreen else ExpenseRed,
+        )
+    }
+}

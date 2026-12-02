@@ -8,8 +8,12 @@ import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Update
 import androidx.room.PrimaryKey
 import androidx.room.Query
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
@@ -33,6 +37,7 @@ data class LedgerTransactionEntity(
     val description: String,
     val kind: String,
     val createdAt: Long,
+    val fxRate: String? = null,
 )
 
 @Entity(
@@ -58,6 +63,206 @@ data class PostingEntity(
     val currency: String,
 )
 
+@Entity(tableName = "assets")
+data class AssetEntity(
+    @PrimaryKey val id: String,
+    val type: String,
+    val name: String,
+    val fieldsJson: String,
+    val createdAt: Long,
+)
+
+@Entity(tableName = "inventory")
+data class InventoryEntity(
+    @PrimaryKey val id: String,
+    val kind: String,
+    val name: String,
+    val fieldsJson: String,
+    val createdAt: Long,
+)
+
+@Entity(tableName = "pledges")
+data class PledgeEntity(
+    @PrimaryKey val id: String,
+    val lender: String,
+    val itemId: String,
+    val fieldsJson: String,
+    val createdAt: Long,
+)
+
+@Entity(tableName = "borrowers")
+data class BorrowerEntity(
+    @PrimaryKey val id: String,
+    val direction: String,
+    val name: String,
+    val status: String,
+    val archiveReason: String?,
+    val createdAt: Long,
+)
+
+@Entity(tableName = "loans")
+data class LoanEntity(
+    @PrimaryKey val id: String,
+    val borrowerId: String,
+    val principalMinor: Long,
+    val outstandingMinor: Long,
+    val rate: String,
+    val startDate: String,
+    val dueDate: String,
+    val status: String,
+    val createdAt: Long,
+    /** Set when the loan is written off as not recoverable. */
+    val writeOffDate: String? = null,
+    val writeOffReason: String? = null,
+)
+
+@Entity(tableName = "chits")
+data class ChitEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val monthly: Long,
+    val every: Int,
+    val paid: Int,
+    val total: Int,
+    val prize: Long,
+    val wonMonth: Int,
+    val minBid: Double,
+    val commPct: Double,
+    val bidPct: Double?,
+    val assumedBid: Double?,
+    val createdAt: Long,
+)
+
+@Entity(tableName = "pf_accounts")
+data class PfEntity(
+    @PrimaryKey val id: String,
+    val kind: String,
+    val balanceMinor: Long,
+    val maturity: String,
+    val createdAt: Long,
+)
+
+@Entity(tableName = "trades")
+data class TradeEntity(
+    @PrimaryKey val id: String,
+    val symbol: String,
+    val side: String,
+    val kind: String,
+    val quantity: Double,
+    val priceMinor: Long,
+    val chargesMinor: Long,
+    val tradeDate: String,
+    val createdAt: Long,
+)
+
+@Entity(tableName = "symbol_prices")
+data class SymbolPriceEntity(
+    @PrimaryKey val symbol: String,
+    val priceMinor: Long,
+)
+
+@Entity(tableName = "business_transfers")
+data class BusinessTransferEntity(
+    @PrimaryKey val id: String,
+    val toName: String,
+    val amountMinor: Long,
+    val transferDate: String,
+    val createdAt: Long,
+    val businessId: String? = null,
+)
+
+@Entity(tableName = "business_valuations")
+data class BusinessValuationEntity(
+    @PrimaryKey val id: String,
+    val amountMinor: Long,
+    val valuationDate: String,
+    val source: String,
+    val createdAt: Long,
+    val businessId: String? = null,
+)
+
+@Entity(tableName = "businesses")
+data class BusinessEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val createdAt: Long,
+)
+
+/** An instalment plan (EMI). Each paid instalment posts an expense; [paidCount] counts them. */
+@Entity(tableName = "installments")
+data class InstallmentEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val category: String,
+    val accountId: String,
+    val installmentMinor: Long,
+    val totalCount: Int,
+    val paidCount: Int,
+    val startDate: String,
+    val createdAt: Long,
+)
+
+/** A sub-category under a main category, for example Car > Diesel. */
+@Entity(tableName = "sub_categories")
+data class SubCategoryEntity(
+    @PrimaryKey val id: String,
+    val parent: String,
+    val name: String,
+    val createdAt: Long,
+)
+
+@Entity(tableName = "recurring_entries")
+data class RecurringEntity(
+    @PrimaryKey val id: String,
+    val kind: String,
+    val name: String,
+    val category: String,
+    val accountId: String,
+    val amountMinor: Long,
+    val frequency: String,
+    val startDate: String,
+    val endDate: String?,
+    val lastPostedDate: String?,
+    val createdAt: Long,
+)
+
+@Entity(tableName = "budgets")
+data class BudgetEntity(
+    @PrimaryKey val category: String,
+    val limitMinor: Long,
+    val createdAt: Long,
+)
+
+@Entity(tableName = "obligations")
+data class ObligationEntity(
+    @PrimaryKey val id: String,
+    val title: String,
+    val category: String,
+    val amountMinor: Long,
+    val cadence: String,
+    val dueDate: String?,
+    val accountId: String,
+    val createdAt: Long,
+)
+
+@Entity(tableName = "obligation_events")
+data class ObligationEventEntity(
+    @PrimaryKey val id: String,
+    val obligationId: String,
+    val kind: String,
+    val eventDate: String,
+    val reason: String?,
+    val createdAt: Long,
+)
+
+@Entity(tableName = "custom_categories")
+data class CustomCategoryEntity(
+    @PrimaryKey val name: String,
+    val kind: String,
+    val fieldsJson: String,
+    val createdAt: Long,
+)
+
 data class AccountWithBalance(
     @Embedded val account: AccountEntity,
     val balanceMinor: Long,
@@ -75,6 +280,25 @@ data class RecentEntry(
     val kind: String,
     val amountMinor: Long,
     val currency: String,
+)
+
+data class EntryRow(
+    val id: String,
+    val description: String,
+    val date: String,
+    val kind: String,
+    val amountMinor: Long,
+    val currency: String,
+    val categoryRef: String?,
+    val fxRate: String?,
+)
+
+data class FxPostingRow(
+    val accountRef: String,
+    val side: String,
+    val amountMinor: Long,
+    val currency: String,
+    val fxRate: String?,
 )
 
 @Dao
@@ -118,6 +342,7 @@ abstract class AccountDao {
         val accountCurrency = getAccountCurrency(accountId)
             ?: throw IllegalArgumentException("Selected account no longer exists.")
         require(accountCurrency == accountPosting.currency) { "Entry currency does not match the selected account." }
+        if (accountCurrency != "INR") require(!transaction.fxRate.isNullOrBlank()) { "Enter the USD to INR rate for this entry." }
 
         insertTransaction(transaction)
         insertPostings(postings)
@@ -144,6 +369,7 @@ abstract class AccountDao {
             require(postings.map { it.amountMinor }.distinct().size == 1)
             require(postings.any { it.accountRef == "ACCOUNT:${account.id}" })
             require(postings.any { it.accountRef.startsWith("EXTERNAL:") })
+            if (account.currency != "INR") require(!openingTransaction.fxRate.isNullOrBlank()) { "Enter the USD to INR rate for the opening balance." }
         }
         insertAccount(account)
         if (openingTransaction != null) {
@@ -206,15 +432,472 @@ abstract class AccountDao {
         """,
     )
     abstract suspend fun getRecentEntries(limit: Int): List<RecentEntry>
+
+    @Query(
+        """
+        SELECT ledger_transactions.id AS id, ledger_transactions.description AS description,
+            ledger_transactions.date AS date, ledger_transactions.kind AS kind,
+            MAX(postings.amountMinor) AS amountMinor, MAX(postings.currency) AS currency,
+            MAX(ledger_transactions.fxRate) AS fxRate,
+            MAX(CASE WHEN postings.accountRef LIKE 'EXTERNAL:%' THEN postings.accountRef END) AS categoryRef
+        FROM ledger_transactions
+        INNER JOIN postings ON postings.transactionId = ledger_transactions.id
+        WHERE ledger_transactions.kind IN ('INCOME', 'EXPENSE')
+            AND ledger_transactions.date >= :startDate
+            AND ledger_transactions.date <= :endDate
+        GROUP BY ledger_transactions.id
+        ORDER BY ledger_transactions.date DESC, ledger_transactions.createdAt DESC
+        """,
+    )
+    abstract suspend fun getEntriesBetween(startDate: String, endDate: String): List<EntryRow>
+
+    @Query(
+        """
+        SELECT postings.accountRef AS accountRef, postings.side AS side,
+            postings.amountMinor AS amountMinor, postings.currency AS currency,
+            ledger_transactions.fxRate AS fxRate
+        FROM postings
+        INNER JOIN ledger_transactions ON ledger_transactions.id = postings.transactionId
+        WHERE postings.accountRef LIKE 'ACCOUNT:%' AND postings.currency <> 'INR'
+        """,
+    )
+    abstract suspend fun getForeignPostings(): List<FxPostingRow>
+}
+
+val MIGRATION_1_2 = object : Migration(1, 2) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE ledger_transactions ADD COLUMN fxRate TEXT")
+    }
+}
+
+val MIGRATION_2_3 = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `assets` (`id` TEXT NOT NULL, `type` TEXT NOT NULL, " +
+                "`name` TEXT NOT NULL, `fieldsJson` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, " +
+                "PRIMARY KEY(`id`))",
+        )
+    }
+}
+
+@Dao
+abstract class AssetDao {
+    @Insert
+    abstract suspend fun insert(asset: AssetEntity)
+
+    @Query("SELECT * FROM assets ORDER BY createdAt")
+    abstract suspend fun getAll(): List<AssetEntity>
+}
+
+val MIGRATION_3_4 = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `inventory` (`id` TEXT NOT NULL, `kind` TEXT NOT NULL, " +
+                "`name` TEXT NOT NULL, `fieldsJson` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, " +
+                "PRIMARY KEY(`id`))",
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `pledges` (`id` TEXT NOT NULL, `lender` TEXT NOT NULL, " +
+                "`itemId` TEXT NOT NULL, `fieldsJson` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, " +
+                "PRIMARY KEY(`id`))",
+        )
+    }
+}
+
+@Dao
+abstract class InventoryDao {
+    @Insert
+    abstract suspend fun insert(item: InventoryEntity)
+
+    @Query("SELECT * FROM inventory ORDER BY createdAt")
+    abstract suspend fun getAll(): List<InventoryEntity>
+}
+
+@Dao
+abstract class PledgeDao {
+    @Insert
+    abstract suspend fun insert(pledge: PledgeEntity)
+
+    @Query("SELECT * FROM pledges ORDER BY createdAt")
+    abstract suspend fun getAll(): List<PledgeEntity>
+
+    @Query("UPDATE pledges SET fieldsJson = :json WHERE id = :id")
+    abstract suspend fun updateFields(id: String, json: String)
+}
+
+val MIGRATION_4_5 = object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `borrowers` (`id` TEXT NOT NULL, `direction` TEXT NOT NULL, " +
+                "`name` TEXT NOT NULL, `status` TEXT NOT NULL, `archiveReason` TEXT, " +
+                "`createdAt` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `loans` (`id` TEXT NOT NULL, `borrowerId` TEXT NOT NULL, " +
+                "`principalMinor` INTEGER NOT NULL, `outstandingMinor` INTEGER NOT NULL, " +
+                "`rate` TEXT NOT NULL, `startDate` TEXT NOT NULL, `dueDate` TEXT NOT NULL, " +
+                "`status` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        )
+    }
+}
+
+@Dao
+abstract class BorrowerDao {
+    @Insert
+    abstract suspend fun insert(borrower: BorrowerEntity)
+
+    @Update
+    abstract suspend fun update(borrower: BorrowerEntity)
+
+    @Query("SELECT * FROM borrowers ORDER BY createdAt")
+    abstract suspend fun getAll(): List<BorrowerEntity>
+}
+
+@Dao
+abstract class LoanDao {
+    @Query("UPDATE loans SET status = 'WRITTEN_OFF', writeOffDate = :date, writeOffReason = :reason WHERE id = :id")
+    abstract suspend fun writeOff(id: String, date: String, reason: String)
+
+    @Insert
+    abstract suspend fun insert(loan: LoanEntity)
+
+    @Update
+    abstract suspend fun update(loan: LoanEntity)
+
+    @Query("SELECT * FROM loans ORDER BY createdAt")
+    abstract suspend fun getAll(): List<LoanEntity>
+}
+
+val MIGRATION_5_6 = object : Migration(5, 6) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `chits` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, " +
+                "`monthly` INTEGER NOT NULL, `every` INTEGER NOT NULL, `paid` INTEGER NOT NULL, " +
+                "`total` INTEGER NOT NULL, `prize` INTEGER NOT NULL, `wonMonth` INTEGER NOT NULL, " +
+                "`minBid` REAL NOT NULL, `commPct` REAL NOT NULL, `bidPct` REAL, `assumedBid` REAL, " +
+                "`createdAt` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        )
+    }
+}
+
+@Dao
+abstract class ChitDao {
+    @Insert
+    abstract suspend fun insert(chit: ChitEntity)
+
+    @Update
+    abstract suspend fun update(chit: ChitEntity)
+
+    @Query("SELECT * FROM chits ORDER BY createdAt")
+    abstract suspend fun getAll(): List<ChitEntity>
+}
+
+val MIGRATION_6_7 = object : Migration(6, 7) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `pf_accounts` (`id` TEXT NOT NULL, `kind` TEXT NOT NULL, " +
+                "`balanceMinor` INTEGER NOT NULL, `maturity` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, " +
+                "PRIMARY KEY(`id`))",
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `trades` (`id` TEXT NOT NULL, `symbol` TEXT NOT NULL, " +
+                "`side` TEXT NOT NULL, `kind` TEXT NOT NULL, `quantity` REAL NOT NULL, " +
+                "`priceMinor` INTEGER NOT NULL, `chargesMinor` INTEGER NOT NULL, " +
+                "`tradeDate` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `symbol_prices` (`symbol` TEXT NOT NULL, " +
+                "`priceMinor` INTEGER NOT NULL, PRIMARY KEY(`symbol`))",
+        )
+    }
+}
+
+@Dao
+abstract class PfDao {
+    @Insert
+    abstract suspend fun insert(account: PfEntity)
+
+    @Update
+    abstract suspend fun update(account: PfEntity)
+
+    @Query("SELECT * FROM pf_accounts ORDER BY createdAt")
+    abstract suspend fun getAll(): List<PfEntity>
+}
+
+@Dao
+abstract class TradeDao {
+    @Insert
+    abstract suspend fun insert(trade: TradeEntity)
+
+    @Query("SELECT * FROM trades ORDER BY tradeDate DESC, createdAt DESC")
+    abstract suspend fun getAll(): List<TradeEntity>
+}
+
+@Dao
+abstract class SymbolPriceDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract suspend fun upsert(price: SymbolPriceEntity)
+
+    @Query("SELECT * FROM symbol_prices")
+    abstract suspend fun getAll(): List<SymbolPriceEntity>
+}
+
+val MIGRATION_7_8 = object : Migration(7, 8) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `business_transfers` (`id` TEXT NOT NULL, `toName` TEXT NOT NULL, " +
+                "`amountMinor` INTEGER NOT NULL, `transferDate` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, " +
+                "PRIMARY KEY(`id`))",
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `business_valuations` (`id` TEXT NOT NULL, " +
+                "`amountMinor` INTEGER NOT NULL, `valuationDate` TEXT NOT NULL, `source` TEXT NOT NULL, " +
+                "`createdAt` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        )
+    }
+}
+
+@Dao
+abstract class BusinessDao {
+    @Insert
+    abstract suspend fun insertBusiness(business: BusinessEntity)
+
+    @Query("SELECT * FROM businesses ORDER BY createdAt")
+    abstract suspend fun getBusinesses(): List<BusinessEntity>
+
+    @Insert
+    abstract suspend fun insertTransfer(transfer: BusinessTransferEntity)
+
+    @Query("SELECT * FROM business_transfers ORDER BY transferDate DESC, createdAt DESC")
+    abstract suspend fun getTransfers(): List<BusinessTransferEntity>
+
+    @Insert
+    abstract suspend fun insertValuation(valuation: BusinessValuationEntity)
+
+    @Query("SELECT * FROM business_valuations ORDER BY valuationDate DESC, createdAt DESC")
+    abstract suspend fun getValuations(): List<BusinessValuationEntity>
+}
+
+val MIGRATION_8_9 = object : Migration(8, 9) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `recurring_entries` (`id` TEXT NOT NULL, `kind` TEXT NOT NULL, " +
+                "`name` TEXT NOT NULL, `category` TEXT NOT NULL, `accountId` TEXT NOT NULL, " +
+                "`amountMinor` INTEGER NOT NULL, `frequency` TEXT NOT NULL, `startDate` TEXT NOT NULL, " +
+                "`endDate` TEXT, `lastPostedDate` TEXT, `createdAt` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        )
+    }
+}
+
+@Dao
+abstract class RecurringDao {
+    @Insert
+    abstract suspend fun insert(rule: RecurringEntity)
+
+    @Query("SELECT * FROM recurring_entries ORDER BY createdAt DESC")
+    abstract suspend fun getAll(): List<RecurringEntity>
+
+    @Query("UPDATE recurring_entries SET lastPostedDate = :date WHERE id = :id")
+    abstract suspend fun setLastPosted(id: String, date: String)
+}
+
+val MIGRATION_9_10 = object : Migration(9, 10) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `budgets` (`category` TEXT NOT NULL, `limitMinor` INTEGER NOT NULL, " +
+                "`createdAt` INTEGER NOT NULL, PRIMARY KEY(`category`))",
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `obligations` (`id` TEXT NOT NULL, `title` TEXT NOT NULL, " +
+                "`category` TEXT NOT NULL, `amountMinor` INTEGER NOT NULL, `cadence` TEXT NOT NULL, " +
+                "`dueDate` TEXT, `accountId` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `obligation_events` (`id` TEXT NOT NULL, `obligationId` TEXT NOT NULL, " +
+                "`kind` TEXT NOT NULL, `eventDate` TEXT NOT NULL, `reason` TEXT, `createdAt` INTEGER NOT NULL, " +
+                "PRIMARY KEY(`id`))",
+        )
+    }
+}
+
+@Dao
+abstract class BudgetDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract suspend fun upsert(budget: BudgetEntity)
+
+    @Query("SELECT * FROM budgets")
+    abstract suspend fun getAll(): List<BudgetEntity>
+
+    @Query("DELETE FROM budgets WHERE category = :category")
+    abstract suspend fun delete(category: String)
+}
+
+@Dao
+abstract class ObligationDao {
+    @Insert
+    abstract suspend fun insert(obligation: ObligationEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract suspend fun upsert(obligation: ObligationEntity)
+
+    @Query("DELETE FROM obligations WHERE id = :id")
+    abstract suspend fun delete(id: String)
+
+    @Query("SELECT * FROM obligations ORDER BY createdAt DESC")
+    abstract suspend fun getAll(): List<ObligationEntity>
+
+    @Query("UPDATE obligations SET dueDate = :dueDate WHERE id = :id")
+    abstract suspend fun setDue(id: String, dueDate: String?)
+
+    @Insert
+    abstract suspend fun insertEvent(event: ObligationEventEntity)
+}
+
+val MIGRATION_10_11 = object : Migration(10, 11) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `custom_categories` (`name` TEXT NOT NULL, `kind` TEXT NOT NULL, " +
+                "`fieldsJson` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, PRIMARY KEY(`name`))",
+        )
+    }
+}
+
+val MIGRATION_11_12 = object : Migration(11, 12) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `loans` ADD COLUMN `writeOffDate` TEXT")
+        db.execSQL("ALTER TABLE `loans` ADD COLUMN `writeOffReason` TEXT")
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `businesses` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, " +
+                "`createdAt` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        )
+        // Existing transfers and valuations belong to the one business that was there before.
+        db.execSQL("INSERT OR IGNORE INTO `businesses` (`id`, `name`, `createdAt`) VALUES ('default', 'My business', 0)")
+        db.execSQL("ALTER TABLE `business_transfers` ADD COLUMN `businessId` TEXT")
+        db.execSQL("ALTER TABLE `business_valuations` ADD COLUMN `businessId` TEXT")
+        db.execSQL("UPDATE `business_transfers` SET `businessId` = 'default' WHERE `businessId` IS NULL")
+        db.execSQL("UPDATE `business_valuations` SET `businessId` = 'default' WHERE `businessId` IS NULL")
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `installments` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, " +
+                "`category` TEXT NOT NULL, `accountId` TEXT NOT NULL, `installmentMinor` INTEGER NOT NULL, " +
+                "`totalCount` INTEGER NOT NULL, `paidCount` INTEGER NOT NULL, `startDate` TEXT NOT NULL, " +
+                "`createdAt` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `sub_categories` (`id` TEXT NOT NULL, `parent` TEXT NOT NULL, " +
+                "`name` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        )
+        seedDefaultSubCategories(db)
+    }
+}
+
+/** Car sub-categories from the request. INSERT OR IGNORE keeps this safe to run more than once. */
+fun seedDefaultSubCategories(db: SupportSQLiteDatabase) {
+    listOf("Diesel", "Maintenance", "FASTag").forEachIndexed { i, name ->
+        db.execSQL(
+            "INSERT OR IGNORE INTO `sub_categories` (`id`, `parent`, `name`, `createdAt`) " +
+                "VALUES ('seed-car-$i', 'Car', '$name', $i)",
+        )
+    }
+}
+
+@Dao
+abstract class InstallmentDao {
+    @Insert
+    abstract suspend fun insert(plan: InstallmentEntity)
+
+    @Query("SELECT * FROM installments ORDER BY createdAt")
+    abstract suspend fun getAll(): List<InstallmentEntity>
+
+    @Query("UPDATE installments SET paidCount = :paid WHERE id = :id")
+    abstract suspend fun setPaid(id: String, paid: Int)
+
+    @Query("DELETE FROM installments WHERE id = :id")
+    abstract suspend fun delete(id: String)
+}
+
+@Dao
+abstract class SubCategoryDao {
+    @Insert
+    abstract suspend fun insert(sub: SubCategoryEntity)
+
+    @Query("SELECT * FROM sub_categories ORDER BY createdAt")
+    abstract suspend fun getAll(): List<SubCategoryEntity>
+
+    @Query("DELETE FROM sub_categories WHERE id = :id")
+    abstract suspend fun delete(id: String)
+}
+
+@Dao
+abstract class CustomCategoryDao {
+    @Insert
+    abstract suspend fun insert(category: CustomCategoryEntity)
+
+    @Query("SELECT * FROM custom_categories ORDER BY createdAt")
+    abstract suspend fun getAll(): List<CustomCategoryEntity>
 }
 
 @Database(
-    entities = [AccountEntity::class, LedgerTransactionEntity::class, PostingEntity::class],
-    version = 1,
+    entities = [
+        AccountEntity::class,
+        LedgerTransactionEntity::class,
+        PostingEntity::class,
+        AssetEntity::class,
+        InventoryEntity::class,
+        PledgeEntity::class,
+        BorrowerEntity::class,
+        LoanEntity::class,
+        ChitEntity::class,
+        PfEntity::class,
+        TradeEntity::class,
+        SymbolPriceEntity::class,
+        BusinessTransferEntity::class,
+        BusinessValuationEntity::class,
+        RecurringEntity::class,
+        BudgetEntity::class,
+        ObligationEntity::class,
+        ObligationEventEntity::class,
+        CustomCategoryEntity::class,
+        BusinessEntity::class,
+        InstallmentEntity::class,
+        SubCategoryEntity::class,
+    ],
+    version = 12,
     exportSchema = false,
 )
 abstract class LedgerDatabase : RoomDatabase() {
     abstract fun accountDao(): AccountDao
+
+    abstract fun assetDao(): AssetDao
+
+    abstract fun inventoryDao(): InventoryDao
+
+    abstract fun pledgeDao(): PledgeDao
+
+    abstract fun borrowerDao(): BorrowerDao
+
+    abstract fun loanDao(): LoanDao
+
+    abstract fun chitDao(): ChitDao
+
+    abstract fun pfDao(): PfDao
+
+    abstract fun tradeDao(): TradeDao
+
+    abstract fun symbolPriceDao(): SymbolPriceDao
+
+    abstract fun businessDao(): BusinessDao
+
+    abstract fun recurringDao(): RecurringDao
+
+    abstract fun budgetDao(): BudgetDao
+
+    abstract fun obligationDao(): ObligationDao
+
+    abstract fun customCategoryDao(): CustomCategoryDao
+
+    abstract fun installmentDao(): InstallmentDao
+
+    abstract fun subCategoryDao(): SubCategoryDao
 
     companion object {
         fun open(context: Context, passphrase: ByteArray): LedgerDatabase {
@@ -225,6 +908,12 @@ abstract class LedgerDatabase : RoomDatabase() {
                 "account-book.db",
             )
                 .openHelperFactory(SupportOpenHelperFactory(passphrase))
+                .addCallback(object : RoomDatabase.Callback() {
+                    override fun onCreate(db: SupportSQLiteDatabase) {
+                        seedDefaultSubCategories(db)
+                    }
+                })
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)
                 .build()
         }
     }

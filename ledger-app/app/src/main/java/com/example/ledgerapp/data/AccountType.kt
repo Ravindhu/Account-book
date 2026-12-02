@@ -9,5 +9,6 @@ enum class AccountType(val label: String) {
     PREPAID_CARD("Prepaid card"),
     DEMAT_CASH("Demat cash"),
     FOREIGN_CURRENCY("Foreign currency"),
+    SECURITY_DEPOSIT("Security deposit"),
     OTHER("Other"),
 }

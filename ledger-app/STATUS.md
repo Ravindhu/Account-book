@@ -35,3 +35,66 @@
 ## Next
 - Expand the encrypted Room schema and app screens to cover the remaining account-book features.
 - Pure calculations are complete for the spec. Remaining work is Android-only: Room, screens, reminders, reports, backup.
+
+## Prototype port (current state, not yet compiled)
+
+Written against the prototype in `prototype/index.html`. Not built or run yet: the
+agent sandbox cannot reach Google's Maven or Gradle hosts, so the first real build
+must be done with JDK 17 and Android SDK 35 (`./gradlew assembleDebug`).
+
+Branch `android-prototype-port` holds the port. Pushing it was blocked (GitHub
+returned 403 for `Ravindhu/Account-book`); the commits are local until access is fixed.
+
+All 14 prototype items are written:
+1. Assets: per-type inputs, deductions, net totals (`assets/`, `ui/AssetScreens.kt`).
+2. Inventory and real estate, pledges with loan-to-value warning (`inventory/`, `ui/InventoryScreens.kt`).
+3. Borrowers and loans: archive with reason, reopen, give loan again, repayments (`borrowers/`, `ui/BorrowerScreens.kt`).
+4. Pledges: lender picked from borrowers.
+5. Chit funds: monthly table, installment periods, minimum bid, foreman commission, best month, return colouring (`chits/`, `ui/ChitScreens.kt`).
+6. PF and trading: average-cost holdings, realised and unrealised gains (`trading/`, `ui/PfTradingScreens.kt`).
+7. Business: money sent in, valuations, business value in net worth (`business/`, `ui/BusinessScreens.kt`).
+8. Recurring entries: rules, due dates confirmed before posting; Home banner (`recurring/`, `ui/RecurringScreens.kt`).
+9. Budgets (spending read from the ledger) and obligations (Paid posts an expense, Skip needs a reason; edit and delete) (`budgets/`, `obligations/`, `ui/BudgetObligationScreens.kt`).
+10. Reminders and alerts: bell with count; obligations, recurring, loans, pledges within 7 days; stale valuations (`reminders/`, `ui/ReminderScreens.kt`).
+11. Backup: AES-256-GCM file with a PBKDF2 key from the user's password; restore shows counts before replacing; CSV export as a zip (`backup/`, `ui/BackupScreens.kt`).
+12. Settings: fingerprint lock toggle, lock now, auto-lock time, screenshot block, theme (`ui/SettingsScreen.kt`).
+13. Custom categories: name, expense or income, fields; used in every picker (`ui/CustomCategories.kt`, `ui/CategoryBuilderScreens.kt`).
+14. Dark theme: follows the phone or set to light or dark in Settings (`ui/Theme.kt`).
+
+Database: Room version 11 (SQLCipher), migrations 1→2 through 10→11 in `data/LedgerDatabase.kt`.
+Each migration must match its entity exactly, because `exportSchema = false`.
+
+Not built (gaps still open):
+- Budgets and obligations: no edit for budgets (setting a budget replaces it).
+- Placeholder settings from the prototype: reminder lead time (fixed at 7 days), pledge LTV warning (fixed at 75%), currency and financial year (fixed). These are stated on the Settings screen.
+- Organizer (foreman) view for chit funds (not in the 14 items).
+- Trades do not post to the cash ledger; pledges have no release flow.
+- USD amount label on entry forms still says ₹ in places.
+- `ledger-app/app-debug.apk` is a stale committed build; delete it.
+- Built-in categories cannot be renamed or archived.
+
+Deliberate choices to review (see DECISIONS.md):
+- If the phone has no fingerprint and no screen lock, the app opens without a prompt.
+- Auto-lock defaults to 5 minutes away; the lock is off until the user turns it on.
+
+## Round 2 (requested list)
+
+Built, not compiled in the build sandbox (Gradle is blocked there). Build with JDK 17 and SDK 35 before trusting it.
+
+- Trades settle in cash: buy posts an Investments expense, sell posts an Investment sale income, to the chosen INR account.
+- Pledge release: records principal, interest and appraiser charges on the pledge; no ledger entry.
+- Home: swipe pages for the pie, 12-month income and expense bars, and 12-month net worth with the monthly change.
+- Assets: PMS, AIF, unlisted shares and mutual fund types. Assets report sits at the back of the screen.
+- Security deposit account type (counted in net worth, not in bank balances).
+- Net worth covers all modules, with a switch on each module screen to leave it out of the total. Liabilities (money borrowed, pledge loans) count as negatives.
+- Liquidity: FY income less expenses, unpledged gold at 70%, money lent, broker and trading, bank balances. Known overlap: bank balances already include the FY income and expenses, so the figure double-counts that surplus. Kept as the requested formula; review before relying on it.
+- Full net worth report screen.
+- Roundup tracker (tracking only, no postings).
+- Loan write-off (record only, no ledger entry). Written-off loans leave receivables and reminders.
+- Multiple businesses, each with its own transfers and valuations.
+- Instalment plans (EMI): pay next instalment posts an expense.
+- Sub-categories under a main category. Car: Diesel, Maintenance, FASTag seeded. Breakdowns roll sub-categories up to the main category.
+- Launcher icon: adaptive icon (ledger book with a rupee coin).
+- Database version 12, migration 11 to 12.
+
+Open: the organiser (foreman) chit view has not been specified.
