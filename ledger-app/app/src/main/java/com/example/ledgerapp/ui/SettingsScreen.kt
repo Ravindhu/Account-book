@@ -110,9 +110,9 @@ fun SettingsScreen(
             listOf(3, 7, 14).forEach { days ->
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth().clickable { AppSettings.setLeadDays(days) },
+                    modifier = Modifier.fillMaxWidth().clickable { AppSettings.updateLeadDays(days) },
                 ) {
-                    RadioButton(selected = AppSettings.leadDays == days, onClick = { AppSettings.setLeadDays(days) })
+                    RadioButton(selected = AppSettings.leadDays == days, onClick = { AppSettings.updateLeadDays(days) })
                     Text("$days days")
                 }
             }
@@ -123,9 +123,9 @@ fun SettingsScreen(
             listOf(60, 70, 75, 80).forEach { percent ->
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth().clickable { AppSettings.setLtvWarning(percent) },
+                    modifier = Modifier.fillMaxWidth().clickable { AppSettings.updateLtvWarning(percent) },
                 ) {
-                    RadioButton(selected = AppSettings.ltvWarning == percent, onClick = { AppSettings.setLtvWarning(percent) })
+                    RadioButton(selected = AppSettings.ltvWarning == percent, onClick = { AppSettings.updateLtvWarning(percent) })
                     Text("$percent%")
                 }
             }

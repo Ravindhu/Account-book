@@ -287,11 +287,11 @@ class MainActivity : FragmentActivity() {
                     onSaveCategory = ::saveCustomCategory,
                     onLockNow = ::lockNow,
                     themeMode = themeMode,
-                    onSetTheme = ::setThemeMode,
+                    onSetTheme = ::saveThemeMode,
                     autoLockMinutes = autoLockMinutes,
                     onSetAutoLock = ::setAutoLock,
                     blockCapture = blockCapture,
-                    onSetBlockCapture = ::setBlockCapture,
+                    onSetBlockCapture = ::saveBlockCapture,
                     onDeleteBudget = ::deleteBudget,
                     onDeleteObligation = ::deleteObligation,
                     onReleasePledge = ::releasePledge,
@@ -342,7 +342,7 @@ class MainActivity : FragmentActivity() {
         autoLockMinutes = minutes
     }
 
-    private fun setBlockCapture(enabled: Boolean) {
+    private fun saveBlockCapture(enabled: Boolean) {
         getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(KEY_BLOCK_CAPTURE, enabled).apply()
         blockCapture = enabled
         applyCaptureBlock()
@@ -403,7 +403,7 @@ class MainActivity : FragmentActivity() {
         setFingerprintLock(enabled)
     }
 
-    private fun setThemeMode(mode: ThemeMode) {
+    private fun saveThemeMode(mode: ThemeMode) {
         getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_THEME_MODE, mode.name).apply()
         themeMode = mode
     }

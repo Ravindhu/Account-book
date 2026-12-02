@@ -24,11 +24,11 @@ import androidx.compose.ui.unit.dp
 import com.example.ledgerapp.data.AccountWithBalance
 import com.example.ledgerapp.data.EntryRow
 import com.example.ledgerapp.networth.NetWorthReport
+import java.time.LocalDate
 
 /** Amount in INR paise: rupees as-is, or the foreign amount times the rate typed on the entry. */
 val EntryRow.inrMinor: Long
     get() = toInrMinor(amountMinor, currency, fxRate)
-import java.time.LocalDate
 
 private val UnspentColor = Color(0xFFE3E7EE)
 

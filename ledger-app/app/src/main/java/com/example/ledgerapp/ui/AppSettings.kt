@@ -50,17 +50,17 @@ object AppSettings {
         prefs?.edit()?.putStringSet(KEY_EXCLUDED, excludedModules.toSet())?.apply()
     }
 
-    fun setRoundupUnit(rupees: Int) {
+    fun updateRoundupUnit(rupees: Int) {
         roundupUnit = rupees
         prefs?.edit()?.putInt(KEY_ROUNDUP, rupees)?.apply()
     }
 
-    fun setLeadDays(days: Int) {
+    fun updateLeadDays(days: Int) {
         leadDays = days
         prefs?.edit()?.putInt(KEY_LEAD_DAYS, days)?.apply()
     }
 
-    fun setLtvWarning(percent: Int) {
+    fun updateLtvWarning(percent: Int) {
         ltvWarning = percent
         prefs?.edit()?.putInt(KEY_LTV_WARNING, percent)?.apply()
     }

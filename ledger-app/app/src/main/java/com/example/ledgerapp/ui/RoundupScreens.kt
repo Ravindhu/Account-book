@@ -57,7 +57,7 @@ fun RoundupScreen(entries: List<EntryRow>, onBack: () -> Unit) {
                 ROUNDUP_CHOICES.forEach { (value, label) ->
                     FilterChip(
                         selected = unit == value,
-                        onClick = { AppSettings.setRoundupUnit(value) },
+                        onClick = { AppSettings.updateRoundupUnit(value) },
                         label = { Text(label) },
                     )
                 }
