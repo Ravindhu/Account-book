@@ -1,6 +1,7 @@
 package com.example.ledgerapp.chits
 
 import com.example.ledgerapp.data.ChitEntity
+import java.time.LocalDate
 import kotlin.math.pow
 
 /** One cash flow for the return maths. v is in paise: negative is paid out, positive is prize received. */
@@ -12,6 +13,13 @@ fun everyOf(c: ChitEntity): Int = c.every.coerceAtLeast(1)
 fun timeOf(c: ChitEntity, k: Int): Int = (k - 1) * everyOf(c) + 1
 
 fun poolOf(c: ChitEntity): Long = c.monthly * c.total
+
+/** Due date of the next instalment still to pay. Null when there is no start date or all are paid. */
+fun nextInstalmentDate(c: ChitEntity): LocalDate? {
+    val start = c.startDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: return null
+    if (c.paid >= c.total) return null
+    return start.plusMonths(c.paid.toLong() * everyOf(c))
+}
 
 fun commOf(c: ChitEntity): Long = Math.round(poolOf(c) * c.commPct / 100.0)
 
@@ -91,7 +99,7 @@ fun analyseChit(c: ChitEntity): ChitAnalysis {
     val pool = poolOf(c)
     val totalReturn = if (pool > 0) (assumedPrize(c) - pool).toDouble() / pool else 0.0
     val wonReturn = if (c.prize > 0) annualOf(irr(flows(c, projected = true))) else null
-    val upcoming = if (c.prize > 0) emptyList() else (0 until minOf(3, c.total - c.paid)).map { c.paid + 1 + it }
+    val upcoming = if (c.prize > 0) emptyList() else (0 until (c.total - c.paid)).map { c.paid + 1 + it }
     val whatIf: Map<Int, Double?> = upcoming.associateWith { n -> annualOf(irr(flows(c, projected = true, won = n))) }
     val best = upcoming.filter { whatIf[it] != null }.maxByOrNull { whatIf[it]!! }
 

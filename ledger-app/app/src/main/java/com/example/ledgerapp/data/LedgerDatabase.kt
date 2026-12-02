@@ -131,6 +131,10 @@ data class ChitEntity(
     val bidPct: Double?,
     val assumedBid: Double?,
     val createdAt: Long,
+    /** Name of the organiser (foreman) who runs the chit. */
+    val organiser: String? = null,
+    /** Date of the first instalment. Later instalments fall due each period after it. */
+    val startDate: String? = null,
 )
 
 @Entity(tableName = "pf_accounts")
@@ -800,6 +804,13 @@ fun seedDefaultSubCategories(db: SupportSQLiteDatabase) {
     }
 }
 
+val MIGRATION_12_13 = object : Migration(12, 13) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `chits` ADD COLUMN `organiser` TEXT")
+        db.execSQL("ALTER TABLE `chits` ADD COLUMN `startDate` TEXT")
+    }
+}
+
 @Dao
 abstract class InstallmentDao {
     @Insert
@@ -861,7 +872,7 @@ abstract class CustomCategoryDao {
         InstallmentEntity::class,
         SubCategoryEntity::class,
     ],
-    version = 12,
+    version = 13,
     exportSchema = false,
 )
 abstract class LedgerDatabase : RoomDatabase() {
@@ -913,7 +924,7 @@ abstract class LedgerDatabase : RoomDatabase() {
                         seedDefaultSubCategories(db)
                     }
                 })
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13)
                 .build()
         }
     }

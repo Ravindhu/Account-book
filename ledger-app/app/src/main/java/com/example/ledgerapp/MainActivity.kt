@@ -712,6 +712,8 @@ class MainActivity : FragmentActivity() {
                             bidPct = null,
                             assumedBid = values["assumedBid"]?.toDoubleOrNull(),
                             createdAt = System.currentTimeMillis(),
+                            organiser = values["organiser"]?.trim()?.ifBlank { null },
+                            startDate = values["startDate"]?.ifBlank { null },
                         ),
                     )
                 }

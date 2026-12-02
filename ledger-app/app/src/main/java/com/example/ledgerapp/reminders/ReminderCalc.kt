@@ -1,6 +1,8 @@
 package com.example.ledgerapp.reminders
 
 import com.example.ledgerapp.assets.decodeAssetFields
+import com.example.ledgerapp.chits.nextInstalmentDate
+import com.example.ledgerapp.data.ChitEntity
 import com.example.ledgerapp.data.BorrowerEntity
 import com.example.ledgerapp.data.InventoryEntity
 import com.example.ledgerapp.data.LoanEntity
@@ -44,6 +46,7 @@ fun buildReminders(
     pledges: List<PledgeEntity>,
     loans: List<LoanEntity>,
     borrowers: List<BorrowerEntity>,
+    chits: List<ChitEntity> = emptyList(),
 ): List<Reminder> {
     val out = mutableListOf<Reminder>()
     fun daysUntil(date: LocalDate): Long = ChronoUnit.DAYS.between(today, date)
@@ -84,6 +87,15 @@ fun buildReminders(
         if (days <= leadDays) {
             val who = names[loan.borrowerId] ?: "borrower"
             out.add(Reminder("Loan", "Loan with $who due $due", dueWhen(days), groupOf(days)))
+        }
+    }
+
+    chits.forEach { c ->
+        val due = nextInstalmentDate(c) ?: return@forEach
+        val days = daysUntil(due)
+        if (days <= leadDays) {
+            val who = c.organiser?.let { " to $it" }.orEmpty()
+            out.add(Reminder("Chit", "${c.name} instalment$who due $due", dueWhen(days), groupOf(days)))
         }
     }
 
