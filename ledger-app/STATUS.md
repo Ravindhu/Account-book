@@ -98,3 +98,16 @@ Built, not compiled in the build sandbox (Gradle is blocked there). Build with J
 - Database version 12, migration 11 to 12.
 
 Open: the organiser (foreman) chit view has not been specified.
+
+## Round 3 (entry editing and category photos)
+- Tapping an entry in Home (Recent entries) or in a category's entry list opens it in the entry form. Saving replaces the entry under the same id, with the new account, amount, date, category, fields and notes. Built-in and custom categories both work.
+- Photo fields in a category now open a photo picker (up to 10 photos per entry, images only). Photos are copied to app storage, rotated upright, scaled to about 1600 px and saved as JPEG. Removing a photo while editing deletes it.
+- Database version 14: `ledger_transactions.fieldsJson` (entry form values and notes) and table `entry_attachments`. Migration 13→14 is in `data/LedgerDatabase.kt`.
+- Photo fields saved before this round (plain text fields with the hint "Attach photo later") are read back as photo fields.
+
+Deviations and gaps (decide before release):
+- Editing changes the stored entry in place. FEATURES R3.4 asks for a reversal plus a new entry, so the original stays in the audit trail. There is no audit log in the code yet.
+- Entries saved before this round have no saved form values. Editing them fills in the amount, date, account and category only; other fields and notes start empty.
+- Photos are not included in encrypted backup (FEATURES R13.1 asks for them). Restoring a backup loses photos.
+- Photos are stored unencrypted in app-private storage. The 20 MB import limit from D-010 is not enforced.
+- Not compiled or run. This environment cannot download Gradle or the Android SDK, so the change was checked by reading only.

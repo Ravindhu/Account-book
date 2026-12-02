@@ -8,7 +8,10 @@ const val SUB_CATEGORY_SEPARATOR = " › "
 /** The main category of a name that may carry a sub-category. */
 fun mainCategoryOf(name: String): String = name.substringBefore(SUB_CATEGORY_SEPARATOR)
 
-enum class FieldKind { AMOUNT, DATE, TEXT, CHOICE }
+enum class FieldKind { AMOUNT, DATE, TEXT, CHOICE, PHOTO }
+
+/** Hint shown on photo fields saved before photo attachments existed; they are read back as photo fields. */
+const val LEGACY_PHOTO_HINT = "Attach photo later"
 
 data class FormField(
     val kind: FieldKind,
@@ -152,7 +155,7 @@ fun buildDescription(category: String, fields: List<FormField>, values: List<Str
     fields.forEachIndexed { index, field ->
         val value = values.getOrNull(index)?.trim().orEmpty()
         when (field.kind) {
-            FieldKind.DATE -> Unit
+            FieldKind.DATE, FieldKind.PHOTO -> Unit
             FieldKind.AMOUNT -> {
                 if (primaryAmountSeen && value.isNotEmpty()) parts += "${field.label}: $value"
                 primaryAmountSeen = true

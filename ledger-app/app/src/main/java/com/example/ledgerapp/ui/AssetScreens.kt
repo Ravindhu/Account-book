@@ -197,6 +197,7 @@ fun AssetFieldInput(field: FormField, value: String, onChange: (String) -> Unit)
             onChange = { onChange(it.toString()) },
             modifier = Modifier.fillMaxWidth(),
         )
+        FieldKind.PHOTO -> Unit
         FieldKind.TEXT -> OutlinedTextField(
             value = value,
             onValueChange = onChange,

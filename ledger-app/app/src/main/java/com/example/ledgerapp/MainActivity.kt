@@ -96,6 +96,8 @@ import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.compose.runtime.Composable
 import com.example.ledgerapp.data.EntryRow
+import com.example.ledgerapp.data.EntryAttachmentEntity
+import com.example.ledgerapp.data.EntryPhotos
 import com.example.ledgerapp.data.AssetEntity
 import com.example.ledgerapp.data.InventoryEntity
 import com.example.ledgerapp.data.PledgeEntity
@@ -119,6 +121,7 @@ import com.example.ledgerapp.data.RecurringEntity
 import com.example.ledgerapp.data.CustomCategoryEntity
 import com.example.ledgerapp.ui.CustomCategories
 import com.example.ledgerapp.ui.CustomCategory
+import com.example.ledgerapp.ui.EntrySave
 import com.example.ledgerapp.ui.decodeFields
 import com.example.ledgerapp.ui.encodeFields
 import com.example.ledgerapp.recurring.DueItem
@@ -153,6 +156,7 @@ import com.example.ledgerapp.ui.PeriodState
 class MainActivity : FragmentActivity() {
     private val accounts = mutableStateListOf<AccountWithBalance>()
     private val entries = mutableStateListOf<EntryRow>()
+    private val entryAttachments = mutableStateListOf<EntryAttachmentEntity>()
     private val assets = mutableStateListOf<AssetEntity>()
     private val inventory = mutableStateListOf<InventoryEntity>()
     private val pledges = mutableStateListOf<PledgeEntity>()
@@ -231,6 +235,7 @@ class MainActivity : FragmentActivity() {
                 AccountBookScreen(
                     accounts = accounts,
                     entries = entries,
+                    entryAttachments = entryAttachments,
                     isLoading = isLoading,
                     storageError = storageError,
                     locked = locked,
@@ -1502,6 +1507,9 @@ class MainActivity : FragmentActivity() {
             accounts.addAll(loadedAccounts)
             entries.clear()
             entries.addAll(loadedEntries)
+            val loadedAttachments = withContext(Dispatchers.IO) { database.accountDao().getAllAttachments() }
+            entryAttachments.clear()
+            entryAttachments.addAll(loadedAttachments)
             val loadedAssets = withContext(Dispatchers.IO) { database.assetDao().getAll() }
             assets.clear()
             assets.addAll(loadedAssets)
@@ -1586,37 +1594,48 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    /** Saves a money-in or money-out entry posted against a category (EXTERNAL:CATEGORY:<name>). */
-    private fun saveCategoryEntry(
-        kind: String,
-        category: String,
-        accountId: String,
-        amountText: String,
-        date: LocalDate,
-        description: String,
-        fxRate: String?,
-    ) {
+    /**
+     * Saves a money-in or money-out entry posted against a category (EXTERNAL:CATEGORY:<name>).
+     * With [editingId] set, the entry with that id is replaced: its photos that were removed in the form
+     * are deleted, and the new photos are attached.
+     */
+    private fun saveCategoryEntry(editingId: String?, kind: String, save: EntrySave) {
         lifecycleScope.launch {
+            val transactionId = editingId ?: UUID.randomUUID().toString()
+            val importedFiles = mutableListOf<String>()
             try {
-                val currency = accounts.firstOrNull { it.account.id == accountId }?.account?.currency ?: "INR"
-                val amount = Money.fromDecimal(BigDecimal(amountText), currency)
+                val currency = accounts.firstOrNull { it.account.id == save.accountId }?.account?.currency ?: "INR"
+                val amount = Money.fromDecimal(BigDecimal(save.amountText), currency)
+                val removedPhotos = entryAttachments.filter {
+                    it.transactionId == transactionId && it.id !in save.keptPhotoIds
+                }
                 withContext(Dispatchers.IO) {
-                    val transactionId = UUID.randomUUID().toString()
+                    val newAttachments = save.newPhotos.map { uri ->
+                        val fileName = EntryPhotos.importPhoto(this@MainActivity, uri, transactionId)
+                        importedFiles += fileName
+                        EntryAttachmentEntity(
+                            id = UUID.randomUUID().toString(),
+                            transactionId = transactionId,
+                            fileName = fileName,
+                            createdAt = System.currentTimeMillis(),
+                        )
+                    }
                     val isIncome = kind == "INCOME"
-                    database.accountDao().addIncomeOrExpense(
+                    database.accountDao().saveIncomeOrExpense(
                         transaction = LedgerTransactionEntity(
                             id = transactionId,
-                            date = date.toString(),
-                            description = description.trim(),
+                            date = save.date.toString(),
+                            description = save.description.trim(),
                             kind = kind,
                             createdAt = System.currentTimeMillis(),
-                            fxRate = if (currency == "INR") null else fxRate,
+                            fxRate = if (currency == "INR") null else save.fxRate,
+                            fieldsJson = save.fieldsJson,
                         ),
                         postings = listOf(
                             PostingEntity(
                                 id = UUID.randomUUID().toString(),
                                 transactionId = transactionId,
-                                accountRef = "ACCOUNT:$accountId",
+                                accountRef = "ACCOUNT:${save.accountId}",
                                 side = if (isIncome) "DEBIT" else "CREDIT",
                                 amountMinor = amount.minor,
                                 currency = amount.currency,
@@ -1624,23 +1643,35 @@ class MainActivity : FragmentActivity() {
                             PostingEntity(
                                 id = UUID.randomUUID().toString(),
                                 transactionId = transactionId,
-                                accountRef = CATEGORY_REF_PREFIX + category,
+                                accountRef = CATEGORY_REF_PREFIX + save.storedCategory,
                                 side = if (isIncome) "CREDIT" else "DEBIT",
                                 amountMinor = amount.minor,
                                 currency = amount.currency,
                             ),
                         ),
+                        replacingId = editingId,
+                        removeAttachmentIds = removedPhotos.map { it.id },
+                        attachments = newAttachments,
                     )
+                    // The database change has committed, so the removed photo files can go.
+                    removedPhotos.forEach { EntryPhotos.delete(this@MainActivity, transactionId, it.fileName) }
                 }
                 loadAccounts()
-                Toast.makeText(this@MainActivity, "Entry saved.", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@MainActivity, if (editingId == null) "Entry saved." else "Entry updated.", Toast.LENGTH_SHORT).show()
             } catch (error: SQLException) {
+                importedFiles.forEach { EntryPhotos.delete(this@MainActivity, transactionId, it) }
                 Log.e(TAG, "Could not save entry", error)
                 Toast.makeText(this@MainActivity, "The entry could not be saved. Check device storage.", Toast.LENGTH_LONG).show()
+            } catch (error: IOException) {
+                importedFiles.forEach { EntryPhotos.delete(this@MainActivity, transactionId, it) }
+                Log.e(TAG, "Could not save a photo", error)
+                Toast.makeText(this@MainActivity, error.message ?: "A photo could not be saved.", Toast.LENGTH_LONG).show()
             } catch (error: IllegalArgumentException) {
+                importedFiles.forEach { EntryPhotos.delete(this@MainActivity, transactionId, it) }
                 Log.e(TAG, "Entry was rejected", error)
                 Toast.makeText(this@MainActivity, error.message ?: "The entry is invalid.", Toast.LENGTH_LONG).show()
             } catch (error: SecureStorageException) {
+                importedFiles.forEach { EntryPhotos.delete(this@MainActivity, transactionId, it) }
                 Log.e(TAG, "Secure database is unavailable", error)
                 Toast.makeText(this@MainActivity, error.message ?: "Secure storage is unavailable.", Toast.LENGTH_LONG).show()
             }
@@ -1680,7 +1711,8 @@ private fun AccountBookScreen(
     onAuthenticate: () -> Unit,
     onSaveAccount: (String, AccountType, Money, String?) -> Unit,
     onLockChoice: (Boolean) -> Unit,
-    onSaveCategoryEntry: (String, String, String, String, LocalDate, String, String?) -> Unit,
+    entryAttachments: List<EntryAttachmentEntity>,
+    onSaveCategoryEntry: (String?, String, EntrySave) -> Unit,
     assets: List<AssetEntity>,
     onSaveAsset: (AssetType, String, Map<String, String>) -> Unit,
     inventory: List<InventoryEntity>,
@@ -1813,6 +1845,7 @@ private fun AccountBookScreen(
                 AccountsScreen(accounts = accounts, onSaveAccount = onSaveAccount)
             },
             onSaveCategoryEntry = onSaveCategoryEntry,
+            entryAttachments = entryAttachments,
         )
     }
 }

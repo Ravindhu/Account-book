@@ -82,6 +82,7 @@ fun CategoryEntriesScreen(
     entries: List<EntryRow>,
     period: PeriodState,
     onBack: () -> Unit,
+    onOpenEntry: (EntryRow) -> Unit = {},
 ) {
     val rows = entriesInRange(entries, period.range()).filter {
         it.kind == kind && categoryName(it.categoryRef.orEmpty(), kind) == category
@@ -103,7 +104,7 @@ fun CategoryEntriesScreen(
         }
         AppCard {
             if (rows.isEmpty()) MutedText("No entries for this category in this period.")
-            rows.forEach { EntryLine(it) }
+            rows.forEach { row -> EntryLine(row) { onOpenEntry(row) } }
         }
     }
 }

@@ -53,7 +53,7 @@ private fun toFormField(draft: FieldDraft): FormField {
         "s" -> FormField(FieldKind.CHOICE, label, options = choicesOf(draft.options))
         "y" -> FormField(FieldKind.CHOICE, label, options = listOf("Yes", "No"))
         "n" -> FormField(FieldKind.TEXT, label, "e.g. 10")
-        "p" -> FormField(FieldKind.TEXT, label, "Attach photo later")
+        "p" -> FormField(FieldKind.PHOTO, label)
         "m" -> FormField(FieldKind.TEXT, label, "Long note")
         else -> FormField(FieldKind.TEXT, label)
     }

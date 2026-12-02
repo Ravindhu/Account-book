@@ -38,6 +38,20 @@ data class LedgerTransactionEntity(
     val kind: String,
     val createdAt: Long,
     val fxRate: String? = null,
+    /** The entry form's values and notes as JSON, so the entry can be opened for editing. Null for older entries. */
+    val fieldsJson: String? = null,
+)
+
+/** A photo attached to an entry. The image file lives in app storage; this row points at it. */
+@Entity(
+    tableName = "entry_attachments",
+    indices = [Index(value = ["transactionId"])],
+)
+data class EntryAttachmentEntity(
+    @PrimaryKey val id: String,
+    val transactionId: String,
+    val fileName: String,
+    val createdAt: Long,
 )
 
 @Entity(
@@ -295,6 +309,8 @@ data class EntryRow(
     val currency: String,
     val categoryRef: String?,
     val fxRate: String?,
+    val accountId: String = "",
+    val fieldsJson: String? = null,
 )
 
 data class FxPostingRow(
@@ -315,6 +331,44 @@ abstract class AccountDao {
 
     @Insert
     protected abstract suspend fun insertPostings(postings: List<PostingEntity>)
+
+    @Insert
+    protected abstract suspend fun insertAttachments(attachments: List<EntryAttachmentEntity>)
+
+    @Query("DELETE FROM postings WHERE transactionId = :transactionId")
+    protected abstract suspend fun deletePostingsOf(transactionId: String)
+
+    @Query("DELETE FROM ledger_transactions WHERE id = :transactionId")
+    protected abstract suspend fun deleteTransactionRow(transactionId: String)
+
+    @Query("DELETE FROM entry_attachments WHERE id = :attachmentId")
+    protected abstract suspend fun deleteAttachmentRow(attachmentId: String)
+
+    @Query("SELECT * FROM entry_attachments ORDER BY createdAt")
+    abstract suspend fun getAllAttachments(): List<EntryAttachmentEntity>
+
+    /**
+     * Saves a money-in or money-out entry. With [replacingId] set, the old entry is replaced
+     * by the new one under the same id, its photos listed in [removeAttachmentIds] are removed,
+     * and [attachments] are added. Any failure rolls back the whole change.
+     */
+    @Transaction
+    open suspend fun saveIncomeOrExpense(
+        transaction: LedgerTransactionEntity,
+        postings: List<PostingEntity>,
+        replacingId: String?,
+        removeAttachmentIds: List<String>,
+        attachments: List<EntryAttachmentEntity>,
+    ) {
+        if (replacingId != null) {
+            require(replacingId == transaction.id)
+            deletePostingsOf(replacingId)
+            deleteTransactionRow(replacingId)
+            removeAttachmentIds.forEach { deleteAttachmentRow(it) }
+        }
+        addIncomeOrExpense(transaction, postings)
+        if (attachments.isNotEmpty()) insertAttachments(attachments)
+    }
 
     @Query("SELECT currency FROM accounts WHERE id = :accountId")
     protected abstract suspend fun getAccountCurrency(accountId: String): String?
@@ -443,7 +497,9 @@ abstract class AccountDao {
             ledger_transactions.date AS date, ledger_transactions.kind AS kind,
             MAX(postings.amountMinor) AS amountMinor, MAX(postings.currency) AS currency,
             MAX(ledger_transactions.fxRate) AS fxRate,
-            MAX(CASE WHEN postings.accountRef LIKE 'EXTERNAL:%' THEN postings.accountRef END) AS categoryRef
+            MAX(CASE WHEN postings.accountRef LIKE 'EXTERNAL:%' THEN postings.accountRef END) AS categoryRef,
+            MAX(CASE WHEN postings.accountRef LIKE 'ACCOUNT:%' THEN substr(postings.accountRef, 9) END) AS accountId,
+            MAX(ledger_transactions.fieldsJson) AS fieldsJson
         FROM ledger_transactions
         INNER JOIN postings ON postings.transactionId = ledger_transactions.id
         WHERE ledger_transactions.kind IN ('INCOME', 'EXPENSE')
@@ -804,6 +860,18 @@ fun seedDefaultSubCategories(db: SupportSQLiteDatabase) {
     }
 }
 
+val MIGRATION_13_14 = object : Migration(13, 14) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `ledger_transactions` ADD COLUMN `fieldsJson` TEXT")
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `entry_attachments` (`id` TEXT NOT NULL, " +
+                "`transactionId` TEXT NOT NULL, `fileName` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, " +
+                "PRIMARY KEY(`id`))",
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_entry_attachments_transactionId` ON `entry_attachments` (`transactionId`)")
+    }
+}
+
 val MIGRATION_12_13 = object : Migration(12, 13) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL("ALTER TABLE `chits` ADD COLUMN `organiser` TEXT")
@@ -868,11 +936,12 @@ abstract class CustomCategoryDao {
         ObligationEntity::class,
         ObligationEventEntity::class,
         CustomCategoryEntity::class,
+        EntryAttachmentEntity::class,
         BusinessEntity::class,
         InstallmentEntity::class,
         SubCategoryEntity::class,
     ],
-    version = 13,
+    version = 14,
     exportSchema = false,
 )
 abstract class LedgerDatabase : RoomDatabase() {
@@ -924,7 +993,7 @@ abstract class LedgerDatabase : RoomDatabase() {
                         seedDefaultSubCategories(db)
                     }
                 })
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14)
                 .build()
         }
     }
