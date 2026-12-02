@@ -91,6 +91,7 @@ import com.example.ledgerapp.data.SecureStorageException
 import com.example.ledgerapp.data.SecureStorageKey
 import com.example.ledger.core.model.Money
 import java.math.BigDecimal
+import java.math.RoundingMode
 import java.time.LocalDate
 import java.time.YearMonth
 import java.util.UUID
@@ -817,6 +818,63 @@ class MainActivity : FragmentActivity() {
             } catch (error: SQLException) {
                 Log.e(TAG, "Could not update account", error)
                 Toast.makeText(this@MainActivity, "The account could not be saved. Check device storage.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** Posts the difference between [actualMinor] and the book balance as a balance adjustment entry (rupee accounts only). */
+    private fun postBalanceAdjustment(row: AccountWithBalance, actualMinor: Long) {
+        if (row.account.currency != "INR") {
+            Toast.makeText(this, "Matching is available for rupee accounts only.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val difference = actualMinor - row.balanceMinor
+        if (difference == 0L) {
+            Toast.makeText(this, "The book balance already matches.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val isIncome = difference > 0
+        val amount = if (isIncome) difference else -difference
+        val transactionId = UUID.randomUUID().toString()
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    database.accountDao().saveIncomeOrExpense(
+                        transaction = LedgerTransactionEntity(
+                            id = transactionId,
+                            date = LocalDate.now().toString(),
+                            description = "Balance adjustment",
+                            kind = if (isIncome) "INCOME" else "EXPENSE",
+                            createdAt = System.currentTimeMillis(),
+                        ),
+                        postings = listOf(
+                            PostingEntity(
+                                id = UUID.randomUUID().toString(),
+                                transactionId = transactionId,
+                                accountRef = "ACCOUNT:${row.account.id}",
+                                side = if (isIncome) "DEBIT" else "CREDIT",
+                                amountMinor = amount,
+                                currency = "INR",
+                            ),
+                            PostingEntity(
+                                id = UUID.randomUUID().toString(),
+                                transactionId = transactionId,
+                                accountRef = CATEGORY_REF_PREFIX + BALANCE_ADJUSTMENT_CATEGORY,
+                                side = if (isIncome) "CREDIT" else "DEBIT",
+                                amountMinor = amount,
+                                currency = "INR",
+                            ),
+                        ),
+                        replacingId = null,
+                        removeAttachmentIds = emptyList(),
+                        attachments = emptyList(),
+                    )
+                }
+                loadAccounts()
+                Toast.makeText(this@MainActivity, "Balance adjusted by ₹${formatMinorUnits(amount)}.", Toast.LENGTH_SHORT).show()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not post balance adjustment", error)
+                Toast.makeText(this@MainActivity, "The adjustment could not be saved. Check device storage.", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -2011,7 +2069,12 @@ private fun AccountBookScreen(
             onDeleteObligation = onDeleteObligation,
             onReleasePledge = onReleasePledge,
             accountsContent = {
-                AccountsScreen(accounts = accounts, onSaveAccount = onSaveAccount, onUpdateAccount = ::updateAccount)
+                AccountsScreen(
+                    accounts = accounts,
+                    onSaveAccount = onSaveAccount,
+                    onUpdateAccount = ::updateAccount,
+                    onPostBalanceAdjustment = ::postBalanceAdjustment,
+                )
             },
             onSaveCategoryEntry = onSaveCategoryEntry,
             entryAttachments = entryAttachments,
@@ -2226,6 +2289,7 @@ private fun AccountsScreen(
     accounts: List<AccountWithBalance>,
     onSaveAccount: (String, AccountType, Money, String?) -> Unit,
     onUpdateAccount: (AccountEntity) -> Unit,
+    onPostBalanceAdjustment: (AccountWithBalance, Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var isAddingAccount by rememberSaveable { mutableStateOf(false) }
@@ -2245,6 +2309,10 @@ private fun AccountsScreen(
                 onBack = { editingId = null },
                 onSave = { name, type, include ->
                     onUpdateAccount(row.account.copy(name = name, type = type.name, includeInNetWorth = include))
+                    editingId = null
+                },
+                onPostAdjustment = { actualMinor ->
+                    onPostBalanceAdjustment(row, actualMinor)
                     editingId = null
                 },
             )
@@ -2318,6 +2386,7 @@ private fun AccountEditScreen(
     row: AccountWithBalance,
     onBack: () -> Unit,
     onSave: (String, AccountType, Boolean) -> Unit,
+    onPostAdjustment: (Long) -> Unit,
 ) {
     var name by rememberSaveable { mutableStateOf(row.account.name) }
     var type by rememberSaveable { mutableStateOf(AccountType.valueOf(row.account.type)) }
@@ -2370,6 +2439,41 @@ private fun AccountEditScreen(
             }
             Switch(checked = include, onCheckedChange = { include = it })
         }
+        Text("Match actual balance", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 24.dp))
+        if (row.account.currency != "INR") {
+            Text(
+                "Matching is available for rupee accounts only.",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        } else {
+            var actualText by rememberSaveable { mutableStateOf("") }
+            val actualMinor = parseRupeesToMinor(actualText)
+            val difference = actualMinor?.let { it - row.balanceMinor }
+            OutlinedTextField(
+                value = actualText,
+                onValueChange = { actualText = it },
+                label = { Text("Real balance now (₹)") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            )
+            Text(
+                when {
+                    difference == null -> "Enter the real balance. The difference is posted as an adjusting entry."
+                    difference == 0L -> "The book balance already matches."
+                    difference > 0 -> "The book is short by ₹${formatMinorUnits(difference)}. It will be posted as income named Balance adjustment."
+                    else -> "The book is over by ₹${formatMinorUnits(-difference)}. It will be posted as an expense named Balance adjustment."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+            OutlinedButton(
+                onClick = { if (actualMinor != null) onPostAdjustment(actualMinor) },
+                enabled = difference != null && difference != 0L,
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            ) { Text("Post adjustment") }
+        }
         validationMessage?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp)) }
         Button(
             onClick = {
@@ -2379,6 +2483,23 @@ private fun AccountEditScreen(
             modifier = Modifier.fillMaxWidth().padding(top = 20.dp),
         ) { Text("Save account") }
         OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("Cancel") }
+    }
+}
+
+private const val BALANCE_ADJUSTMENT_CATEGORY = "Balance adjustment"
+
+/** Parses a rupee amount typed by the user into paise. Returns null if it is empty or has more than two decimals. */
+private fun parseRupeesToMinor(text: String): Long? {
+    val cleaned = text.trim().replace(",", "")
+    if (cleaned.isEmpty()) return null
+    return try {
+        val value = BigDecimal(cleaned)
+        if (value.stripTrailingZeros().scale() > 2) null
+        else value.movePointRight(2).setScale(0, RoundingMode.UNNECESSARY).toLong()
+    } catch (error: NumberFormatException) {
+        null
+    } catch (error: ArithmeticException) {
+        null
     }
 }
 
