@@ -1,5 +1,7 @@
 package com.example.ledgerapp.assets
 
+import com.example.ledgerapp.chits.Flow
+import com.example.ledgerapp.chits.irr
 import com.example.ledgerapp.ui.FieldKind
 import com.example.ledgerapp.ui.FormField
 import java.math.BigDecimal
@@ -40,6 +42,7 @@ enum class AssetType(val label: String, val hint: String, val fields: List<Asset
     )),
     PPF("PPF or NPS", "Contributions, withdrawals", listOf(
         AssetField("name", FormField(FieldKind.TEXT, "Name", "e.g. PPF extra")),
+        AssetField("start", FormField(FieldKind.TEXT, "Start date (optional, for yearly return)", "e.g. 2024-04-01")),
         AssetField("contributions", FormField(FieldKind.AMOUNT, "Contributions so far (₹)")),
         AssetField("interest", FormField(FieldKind.AMOUNT, "Interest credited (₹)")),
         AssetField("withdrawals", FormField(FieldKind.AMOUNT, "Withdrawals (₹)")),
@@ -47,6 +50,7 @@ enum class AssetType(val label: String, val hint: String, val fields: List<Asset
     )),
     INSURANCE("Insurance policy", "Surrender charge", listOf(
         AssetField("name", FormField(FieldKind.TEXT, "Policy name", "e.g. Life policy - LIC")),
+        AssetField("start", FormField(FieldKind.TEXT, "Start date (optional, for yearly return)", "e.g. 2024-04-01")),
         AssetField("premiums", FormField(FieldKind.AMOUNT, "Premiums paid so far (₹)")),
         AssetField("surrender", FormField(FieldKind.AMOUNT, "Surrender value (₹)")),
         AssetField("charge", FormField(FieldKind.TEXT, "Surrender charge (%)", "e.g. 5")),
@@ -67,6 +71,7 @@ enum class AssetType(val label: String, val hint: String, val fields: List<Asset
     )),
     AIF("AIF", "Commitment and NAV", listOf(
         AssetField("name", FormField(FieldKind.TEXT, "Fund name", "e.g. AIF Category II - Fund B")),
+        AssetField("start", FormField(FieldKind.TEXT, "Start date (optional, for yearly return)", "e.g. 2024-04-01")),
         AssetField("commitment", FormField(FieldKind.AMOUNT, "Commitment (₹)")),
         AssetField("called", FormField(FieldKind.AMOUNT, "Amount called so far (₹)")),
         AssetField("distributions", FormField(FieldKind.AMOUNT, "Distributions received (₹)")),
@@ -74,12 +79,14 @@ enum class AssetType(val label: String, val hint: String, val fields: List<Asset
     )),
     UNLISTED("Unlisted shares", "Shares at fair value", listOf(
         AssetField("name", FormField(FieldKind.TEXT, "Company name", "e.g. Company X Pvt Ltd")),
+        AssetField("start", FormField(FieldKind.TEXT, "Start date (optional, for yearly return)", "e.g. 2024-04-01")),
         AssetField("shares", FormField(FieldKind.TEXT, "Number of shares", "e.g. 500")),
         AssetField("cost", FormField(FieldKind.AMOUNT, "Cost per share (₹)")),
         AssetField("fair", FormField(FieldKind.AMOUNT, "Fair value per share (₹, optional)")),
     )),
     MUTUAL_FUND("Mutual fund", "Units at NAV", listOf(
         AssetField("name", FormField(FieldKind.TEXT, "Scheme name", "e.g. Equity Fund - Growth")),
+        AssetField("start", FormField(FieldKind.TEXT, "Start date (optional, for yearly return)", "e.g. 2024-04-01")),
         AssetField("folio", FormField(FieldKind.TEXT, "Folio number (optional)")),
         AssetField("units", FormField(FieldKind.TEXT, "Units held", "e.g. 245.678")),
         AssetField("nav", FormField(FieldKind.AMOUNT, "Current NAV per unit (₹)")),
@@ -101,7 +108,16 @@ data class AssetWorkings(
     val deduction: Long,
     val deductionLabel: String,
     val rows: List<WorkRow>,
+    /** Return on the money put in. Null when there is no cost to measure against. */
+    val returns: AssetReturn? = null,
 )
+
+/**
+ * Return on an instrument as fractions (0.12 is 12%). [total] is the whole gain or loss on the cost.
+ * [annual] is the compound yearly rate, shown only when the start date is known. Taxes already deducted
+ * in the workings (such as TDS) are not added back.
+ */
+data class AssetReturn(val total: Double, val annual: Double?, val note: String?)
 
 /** Parses rupees typed as text (for example "1,250.50") into paise. Blank or bad input is zero. */
 fun parseRupees(text: String?): Long = runCatching {
@@ -128,7 +144,12 @@ private fun monthsBetween(a: LocalDate, b: LocalDate): Int =
     ((b.year - a.year) * 12 + (b.monthValue - a.monthValue)).coerceAtLeast(0)
 
 /** Works out the value of one asset as of [asOf], using the same rules as the prototype. */
-fun calcAsset(type: AssetType, v: Map<String, String>, asOf: LocalDate = LocalDate.now()): AssetWorkings =
+fun calcAsset(type: AssetType, v: Map<String, String>, asOf: LocalDate = LocalDate.now()): AssetWorkings {
+    val base = calcAssetRows(type, v, asOf)
+    return base.copy(returns = assetReturn(type, v, base.value, asOf))
+}
+
+private fun calcAssetRows(type: AssetType, v: Map<String, String>, asOf: LocalDate): AssetWorkings =
     when (type) {
         AssetType.VEHICLE -> {
             val price = v.paise("price")
@@ -262,6 +283,46 @@ fun calcAsset(type: AssetType, v: Map<String, String>, asOf: LocalDate = LocalDa
             AssetWorkings(value, 0, "", listOf(WorkRow("Value", value, total = true)))
         }
     }
+
+/** Returns for instruments that have a cost. Types without a cost (vehicles, chits, other) have none here. */
+fun assetReturn(type: AssetType, v: Map<String, String>, value: Long?, asOf: LocalDate): AssetReturn? {
+    if (value == null) return null
+    if (type == AssetType.RD) return rdReturn(v, value, asOf)
+    val (cost, start) = when (type) {
+        AssetType.FD -> v.paise("principal") to v.date("start")
+        AssetType.PMS -> v.paise("invested") to v.date("start")
+        AssetType.UNLISTED -> Math.round(v.number("shares") * v.paise("cost")) to v.date("start")
+        AssetType.MUTUAL_FUND -> v.paise("invested") to v.date("start")
+        AssetType.AIF -> v.paise("called") to v.date("start")
+        AssetType.PPF -> v.paise("contributions") to v.date("start")
+        AssetType.INSURANCE -> v.paise("premiums") to v.date("start")
+        else -> return null
+    }
+    if (cost <= 0L) return null
+    val total = (value - cost).toDouble() / cost
+    val annual = start?.let { yearlyRate(cost, value, daysBetween(it, asOf)) }
+    return AssetReturn(total, annual, if (start == null) "Enter a start date to see the yearly return" else null)
+}
+
+/** Compound yearly rate for a lump sum held for [days]. Null for under a month, where it is not meaningful. */
+private fun yearlyRate(cost: Long, value: Long, days: Long): Double? {
+    if (cost <= 0L || value <= 0L || days < 30L) return null
+    return (value.toDouble() / cost).pow(365.0 / days) - 1
+}
+
+/** RD: each monthly deposit is a separate cash flow, so the yearly rate comes from the monthly IRR. */
+private fun rdReturn(v: Map<String, String>, value: Long, asOf: LocalDate): AssetReturn? {
+    val monthly = v.paise("monthly")
+    val start = v.date("start") ?: return null
+    val tenure = v.number("months").toInt()
+    val months = minOf(monthsBetween(start, asOf), tenure)
+    if (monthly <= 0L || months <= 0) return null
+    val deposited = monthly * months
+    val flows = (1..months).map { Flow(it, it, -monthly) } + Flow(months + 1, months, value)
+    val monthlyRate = irr(flows)
+    val annual = monthlyRate?.let { (1 + it).pow(12) - 1 }
+    return AssetReturn((value - deposited).toDouble() / deposited, annual, null)
+}
 
 /** Chit funds with no valuation are left out of the total, as in the prototype. */
 fun assetsTotal(items: List<Pair<AssetType, Map<String, String>>>, asOf: LocalDate = LocalDate.now()): Long =

@@ -33,8 +33,12 @@ data class BackupUi(
     val hasRestoreFile: Boolean,
     val restorePreview: RestorePreview?,
     val onCreate: (String) -> Unit,
+    /** Sends the encrypted backup to the signed-in Google account (its hidden app folder on Drive). */
+    val onCreateGoogle: (String) -> Unit,
     val onExportCsv: () -> Unit,
     val onPickRestoreFile: () -> Unit,
+    /** Downloads the backup stored in the Google account, then asks for its password like a file. */
+    val onRestoreGoogle: () -> Unit,
     val onUnlockRestore: (String) -> Unit,
     val onConfirmRestore: () -> Unit,
     val onCancelRestore: () -> Unit,
@@ -98,6 +102,22 @@ fun BackupScreen(backup: BackupUi, onBack: () -> Unit) {
                 },
                 modifier = Modifier.fillMaxWidth(),
             ) { Text("Create backup") }
+            OutlinedButton(
+                onClick = {
+                    val problem = when {
+                        password.length < MIN_PASSWORD -> "Use at least $MIN_PASSWORD characters."
+                        password != confirm -> "The passwords do not match."
+                        else -> null
+                    }
+                    error = problem
+                    if (problem == null) {
+                        backup.onCreateGoogle(password)
+                        password = ""
+                        confirm = ""
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Back up to Google account") }
         }
 
         AppCard {
@@ -148,6 +168,9 @@ fun BackupScreen(backup: BackupUi, onBack: () -> Unit) {
                 }
                 else -> {
                     MutedText("Choose a backup file. It shows what will be replaced before anything changes.")
+                    OutlinedButton(onClick = backup.onRestoreGoogle, modifier = Modifier.fillMaxWidth()) {
+                        Text("Restore from Google account")
+                    }
                     OutlinedButton(onClick = backup.onPickRestoreFile, modifier = Modifier.fillMaxWidth()) {
                         Text("Choose backup file")
                     }

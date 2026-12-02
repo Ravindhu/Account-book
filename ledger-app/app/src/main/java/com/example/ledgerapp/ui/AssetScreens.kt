@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.ledgerapp.chits.pctText
 import com.example.ledgerapp.assets.AssetType
 import com.example.ledgerapp.assets.calcAsset
 import com.example.ledgerapp.assets.decodeAssetFields
@@ -250,6 +251,20 @@ fun AssetDetailScreen(asset: AssetEntity, onBack: () -> Unit) {
                 fontWeight = FontWeight.SemiBold,
             )
             MutedText("Net value after deductions")
+        }
+        workings.returns?.let { r ->
+            AppCard {
+                Text("Return", fontWeight = FontWeight.SemiBold)
+                Row(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("In total")
+                    Text(pctText(r.total), fontWeight = FontWeight.SemiBold, color = if (r.total < 0) ExpenseRed else IncomeGreen)
+                }
+                Row(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("A year")
+                    Text(pctText(r.annual), fontWeight = FontWeight.SemiBold, color = if ((r.annual ?: 0.0) < 0) ExpenseRed else IncomeGreen)
+                }
+                r.note?.let { MutedText(it) }
+            }
         }
         AppCard {
             Text("Workings", fontWeight = FontWeight.SemiBold)

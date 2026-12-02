@@ -44,5 +44,6 @@ dependencies {
     implementation("androidx.room:room-runtime:2.6.1")
     implementation("androidx.room:room-ktx:2.6.1")
     implementation("net.zetetic:sqlcipher-android:4.10.0")
+    implementation("com.google.android.gms:play-services-auth:21.2.0")
     ksp("androidx.room:room-compiler:2.6.1")
 }

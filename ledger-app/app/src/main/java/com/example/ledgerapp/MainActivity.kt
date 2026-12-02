@@ -9,6 +9,11 @@ import android.database.SQLException
 import android.net.Uri
 import androidx.activity.result.contract.ActivityResultContracts
 import com.example.ledgerapp.backup.BackupCrypto
+import com.example.ledgerapp.backup.GoogleDriveBackup
+import com.google.android.gms.auth.api.identity.AuthorizationRequest
+import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.api.Scope
+import androidx.activity.result.IntentSenderRequest
 import com.example.ledgerapp.backup.BackupData
 import com.example.ledgerapp.backup.BackupException
 import com.example.ledgerapp.backup.RestorePreview
@@ -187,6 +192,22 @@ class MainActivity : FragmentActivity() {
     private val exportCsvLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("application/zip"),
     ) { uri -> if (uri != null) writeCsvZip(uri) }
+    /** Runs once Google has given the app access to the Drive app folder. */
+    private var pendingDriveAction: ((String) -> Unit)? = null
+    private val driveAuthLauncher = registerForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult(),
+    ) { result ->
+        val action = pendingDriveAction
+        pendingDriveAction = null
+        val token = runCatching {
+            Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(result.data).accessToken
+        }.getOrNull()
+        if (token != null && action != null) {
+            action(token)
+        } else {
+            Toast.makeText(this, "Google sign-in was not completed.", Toast.LENGTH_LONG).show()
+        }
+    }
     private val openRestoreLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri -> if (uri != null) readRestoreFile(uri) }
@@ -311,6 +332,8 @@ class MainActivity : FragmentActivity() {
                         hasRestoreFile = restoreFileState.value != null,
                         restorePreview = restorePreviewState.value,
                         onCreate = ::startBackup,
+                        onCreateGoogle = ::startDriveBackup,
+                        onRestoreGoogle = ::restoreFromDrive,
                         onExportCsv = ::startCsvExport,
                         onPickRestoreFile = ::pickRestoreFile,
                         onUnlockRestore = ::unlockRestore,
@@ -1448,6 +1471,78 @@ class MainActivity : FragmentActivity() {
             } catch (error: IOException) {
                 Log.e(TAG, "Could not export CSV", error)
                 Toast.makeText(this@MainActivity, "The CSV could not be exported.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** Asks Google for access to the app's Drive folder, showing the consent screen if needed, then calls [action] with a token. */
+    private fun withDriveToken(action: (String) -> Unit) {
+        val request = AuthorizationRequest.builder()
+            .setRequestedScopes(listOf(Scope(GoogleDriveBackup.SCOPE)))
+            .build()
+        Identity.getAuthorizationClient(this).authorize(request)
+            .addOnSuccessListener { result ->
+                val intent = result.pendingIntent
+                val token = result.accessToken
+                when {
+                    result.hasResolution() && intent != null -> {
+                        pendingDriveAction = action
+                        driveAuthLauncher.launch(IntentSenderRequest.Builder(intent.intentSender).build())
+                    }
+                    token != null -> action(token)
+                    else -> Toast.makeText(this, "Google sign-in was not completed.", Toast.LENGTH_LONG).show()
+                }
+            }
+            .addOnFailureListener { error ->
+                Log.e(TAG, "Google sign-in failed", error)
+                Toast.makeText(this, "Could not sign in to Google. Check the app setup and your connection.", Toast.LENGTH_LONG).show()
+            }
+    }
+
+    /** Encrypts the data with [password] and stores it in the Google account. The password is never sent. */
+    private fun startDriveBackup(password: String) {
+        lifecycleScope.launch {
+            val bytes = try {
+                withContext(Dispatchers.IO) {
+                    val json = BackupData.exportJson(database.openHelper.writableDatabase)
+                    BackupCrypto.encrypt(json.toString().toByteArray(Charsets.UTF_8), password)
+                }
+            } catch (error: Exception) {
+                Log.e(TAG, "Could not prepare backup", error)
+                Toast.makeText(this@MainActivity, "The backup could not be prepared.", Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            withDriveToken { token ->
+                lifecycleScope.launch {
+                    try {
+                        withContext(Dispatchers.IO) { GoogleDriveBackup.upload(token, bytes) }
+                        Toast.makeText(this@MainActivity, "Backup saved to your Google account.", Toast.LENGTH_SHORT).show()
+                    } catch (error: IOException) {
+                        Log.e(TAG, "Could not upload backup", error)
+                        Toast.makeText(this@MainActivity, "The backup could not be sent to Google. Check your connection.", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }
+    }
+
+    /** Downloads the backup from the Google account into the same restore flow used for files. */
+    private fun restoreFromDrive() {
+        withDriveToken { token ->
+            lifecycleScope.launch {
+                try {
+                    val bytes = withContext(Dispatchers.IO) { GoogleDriveBackup.download(token) }
+                    if (bytes == null) {
+                        Toast.makeText(this@MainActivity, "No backup was found in your Google account.", Toast.LENGTH_LONG).show()
+                    } else {
+                        restoreFileState.value = bytes
+                        restorePreviewState.value = null
+                        Toast.makeText(this@MainActivity, "Backup found. Enter its password to continue.", Toast.LENGTH_LONG).show()
+                    }
+                } catch (error: IOException) {
+                    Log.e(TAG, "Could not download backup", error)
+                    Toast.makeText(this@MainActivity, "The backup could not be downloaded from Google.", Toast.LENGTH_LONG).show()
+                }
             }
         }
     }

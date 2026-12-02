@@ -121,9 +121,11 @@ Built, not compiled in the build sandbox. Build with JDK 17 and SDK 35 before tr
 - Reminders: each reminder opens what it is about. Chit reminders open the chit, loan reminders open the borrower, pledge reminders open Pledges, obligation and recurring reminders open their lists, valuation reminders open Inventory.
 - Chits: "Edit chit details" changes name, installment, period, total, paid count, bids, commission, organiser and first date. Prize and winning bid are kept.
 - Chits: each paid installment can be edited to the amount actually paid. Tap a paid row; "Use monthly" goes back to the monthly amount. Totals, net position and returns use these amounts.
+- Instrument returns: PPF, insurance, unlisted, mutual fund and AIF assets take an optional start date. The asset detail screen shows the total return and the annualised return. RD uses the IRR of its monthly deposits. Without a start date only the total return is shown.
+- Google account backup: "Back up to Google account" encrypts the backup with the same password as the file backup and stores it in the app's private Drive folder (drive.appdata). "Restore from Google account" downloads it and then asks for the password. The password is never sent to Google.
+- Google setup needed before it works: enable the Google Drive API in the Google Cloud project; create an Android OAuth client for package com.example.ledgerapp with the SHA-1 of the signing key. No client secret is stored in the repo.
 
 Not done (needs a decision, see the reply):
-- Return percentage per instrument (which instruments, and simple or annualised).
-- Backup to a server (no server, URL or login exists in the repo).
+- Backup photos: attachments are not included in Google or file backups.
 - Roundup as a monthly adjustment that makes each account match its real balance.
 - Editing transactions that come from modules (opening balances, transfers, trades, instalment payments). Only money-in and money-out entries are editable.
