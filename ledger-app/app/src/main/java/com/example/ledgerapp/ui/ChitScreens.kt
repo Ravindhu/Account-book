@@ -31,6 +31,7 @@ import com.example.ledgerapp.chits.assumedPrize
 import com.example.ledgerapp.chits.bidOf
 import com.example.ledgerapp.chits.commOf
 import com.example.ledgerapp.chits.everyOf
+import com.example.ledgerapp.chits.nextInstalmentDate
 import com.example.ledgerapp.chits.pctText
 import com.example.ledgerapp.chits.poolOf
 import com.example.ledgerapp.data.ChitEntity
