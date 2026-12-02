@@ -15,6 +15,11 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -30,6 +35,8 @@ import com.example.ledgerapp.chits.analyseChit
 import com.example.ledgerapp.chits.assumedPrize
 import com.example.ledgerapp.chits.bidOf
 import com.example.ledgerapp.chits.commOf
+import com.example.ledgerapp.chits.paidTotalOf
+import com.example.ledgerapp.chits.everyOf
 import com.example.ledgerapp.chits.everyOf
 import com.example.ledgerapp.chits.nextInstalmentDate
 import com.example.ledgerapp.chits.pctText
@@ -45,11 +52,13 @@ private fun periodText(c: ChitEntity): String =
 @Composable
 fun ChitsScreen(
     chits: List<ChitEntity>,
+    /** Amounts recorded per instalment, keyed by chit id then installment number. */
+    instalments: Map<String, Map<Int, Long>>,
     onOpen: (String) -> Unit,
     onAdd: () -> Unit,
     onBack: () -> Unit,
 ) {
-    val net = chits.sumOf { it.monthly * it.paid - it.prize }
+    val net = chits.sumOf { paidTotalOf(it, instalments[it.id].orEmpty()) - it.prize }
 
     Column(
         modifier = Modifier
@@ -72,7 +81,7 @@ fun ChitsScreen(
                     progress = { if (c.total > 0) c.paid.toFloat() / c.total else 0f },
                     modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
                 )
-                MutedText("Net ${formatInr(c.monthly * c.paid - c.prize)}${if (c.prize > 0) " · prize won" else ""}")
+                MutedText("Net ${formatInr(paidTotalOf(c, instalments[c.id].orEmpty()) - c.prize)}${if (c.prize > 0) " · prize won" else ""}")
             }
         }
         if (chits.isEmpty()) MutedText("No chits yet.")
@@ -80,8 +89,9 @@ fun ChitsScreen(
     }
 }
 
+/** Form for a new chit, or for editing [initial]. Prize and bid are kept when editing; see the prize form. */
 @Composable
-fun ChitFormScreen(onBack: () -> Unit, onSave: (Map<String, String>) -> Unit) {
+fun ChitFormScreen(initial: ChitEntity? = null, onBack: () -> Unit, onSave: (Map<String, String>) -> Unit) {
     val fields = listOf(
         AssetField("name", FormField(FieldKind.TEXT, "Group name", "e.g. Chit group D")),
         AssetField("monthly", FormField(FieldKind.AMOUNT, "Monthly installment (₹)")),
@@ -94,10 +104,25 @@ fun ChitFormScreen(onBack: () -> Unit, onSave: (Map<String, String>) -> Unit) {
         AssetField("organiser", FormField(FieldKind.TEXT, "Organiser (foreman) name", "e.g. Ravi")),
         AssetField("startDate", FormField(FieldKind.DATE, "First instalment date")),
     )
+    val start = initial?.let { c ->
+        mapOf(
+            "name" to c.name,
+            "monthly" to java.math.BigDecimal.valueOf(c.monthly, 2).toPlainString(),
+            "every" to "Every ${everyOf(c)} ${if (everyOf(c) == 1) "month" else "months"}",
+            "total" to c.total.toString(),
+            "paid" to c.paid.toString(),
+            "minBid" to c.minBid.toString(),
+            "commPct" to c.commPct.toString(),
+            "assumedBid" to (c.assumedBid?.toString().orEmpty()),
+            "organiser" to c.organiser.orEmpty(),
+            "startDate" to c.startDate.orEmpty(),
+        )
+    }.orEmpty()
     SimpleForm(
-        title = "Start a chit",
+        title = if (initial == null) "Start a chit" else "Edit chit",
         fields = fields,
         onBack = onBack,
+        initial = start,
         validate = { v ->
             val total = v["total"]?.toIntOrNull() ?: 0
             val paid = v["paid"]?.toIntOrNull() ?: 0
@@ -140,15 +165,21 @@ fun PrizeFormScreen(chit: ChitEntity, onBack: () -> Unit, onSave: (Map<String, S
 @Composable
 fun ChitDetailScreen(
     chit: ChitEntity,
+    /** Amounts recorded per instalment, keyed by installment number. */
+    amounts: Map<Int, Long>,
     onMarkPaid: () -> Unit,
     onRecordPrize: () -> Unit,
+    onEdit: () -> Unit,
+    /** Sets the amount paid for an instalment, or null to go back to the monthly amount. */
+    onSetInstalment: (Int, Long?) -> Unit,
     onBack: () -> Unit,
 ) {
-    val a = analyseChit(chit)
+    val a = analyseChit(chit, amounts)
     val pool = poolOf(chit)
     val bid = bidOf(chit)
     val disc = Math.round(pool * bid / 100.0)
     val prize = if (chit.prize > 0) chit.prize else assumedPrize(chit)
+    var editing by remember { mutableStateOf<Int?>(null) }
 
     Column(
         modifier = Modifier
@@ -176,7 +207,7 @@ fun ChitDetailScreen(
                 progress = { if (chit.total > 0) chit.paid.toFloat() / chit.total else 0f },
                 modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
             )
-            Line("Total paid", formatInr(-(chit.monthly * chit.paid)), ExpenseRed)
+            Line("Total paid", formatInr(-paidTotalOf(chit, amounts)), ExpenseRed)
             Line("Prize received${if (chit.prize > 0) " (installment ${chit.wonMonth})" else ""}", if (chit.prize > 0) formatInr(chit.prize) else "–", IncomeGreen)
             Line("Net position so far", formatInr(a.net), if (a.net < 0) ExpenseRed else IncomeGreen)
             Line(
@@ -196,7 +227,7 @@ fun ChitDetailScreen(
         AppCard {
             Text("Installment table", fontWeight = FontWeight.SemiBold)
             Text(
-                "Green is your actual return. Blue is a what-if for every remaining installment, shown only while no prize is won.",
+                "Tap a paid installment to change the amount you paid. Green is your actual return. Blue is a what-if for every remaining installment, shown only while no prize is won.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -211,6 +242,11 @@ fun ChitDetailScreen(
                     RetKind.WHAT_IF, RetKind.WHAT_IF_TOTAL -> BLUE
                     RetKind.NONE -> MaterialTheme.colorScheme.onSurfaceVariant
                 }
+                Column(
+                    modifier = Modifier.fillMaxWidth().then(
+                        if (row.n <= chit.paid) Modifier.clickable { editing = row.n } else Modifier,
+                    ),
+                ) {
                 TableRow(
                     listOf(
                         row.n.toString(),
@@ -225,9 +261,21 @@ fun ChitDetailScreen(
                     returnColor = ret,
                     runningColor = if (row.running < 0) ExpenseRed else IncomeGreen,
                 )
-                MutedText("   ${row.status}")
+                MutedText("   ${row.status}${if (row.n <= chit.paid) " · tap to edit amount" else ""}")
+                }
             }
         }
+        editing?.let { n ->
+            InstalmentAmountDialog(
+                installment = n,
+                currentMinor = amounts[n] ?: chit.monthly,
+                monthlyMinor = chit.monthly,
+                onSave = { minor -> onSetInstalment(n, minor); editing = null },
+                onReset = { onSetInstalment(n, null); editing = null },
+                onDismiss = { editing = null },
+            )
+        }
+        OutlinedButton(onClick = onEdit, modifier = Modifier.fillMaxWidth()) { Text("Edit chit details") }
         if (chit.paid < chit.total) {
             Button(
                 onClick = onMarkPaid,
@@ -284,4 +332,49 @@ private fun TableRow(
             )
         }
     }
+}
+
+/** Asks for the amount actually paid for one instalment. */
+@Composable
+private fun InstalmentAmountDialog(
+    installment: Int,
+    currentMinor: Long,
+    monthlyMinor: Long,
+    onSave: (Long) -> Unit,
+    onReset: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var text by remember { mutableStateOf(java.math.BigDecimal.valueOf(currentMinor, 2).toPlainString()) }
+    var error by remember { mutableStateOf<String?>(null) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Instalment $installment paid") },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it; error = null },
+                    label = { Text("Amount paid (₹)") },
+                    supportingText = { Text("Monthly installment is ${formatInr(monthlyMinor)}") },
+                    singleLine = true,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal,
+                    ),
+                )
+                error?.let { Text(it, color = ExpenseRed) }
+            }
+        },
+        confirmButton = {
+            Button(onClick = {
+                val minor = parseRupees(text)
+                if (minor <= 0L) error = "Enter the amount paid." else onSave(minor)
+            }) { Text("Save") }
+        },
+        dismissButton = {
+            Row {
+                androidx.compose.material3.TextButton(onClick = onReset) { Text("Use monthly") }
+                androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Cancel") }
+            }
+        },
+    )
 }

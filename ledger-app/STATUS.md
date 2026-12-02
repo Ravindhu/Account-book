@@ -111,3 +111,19 @@ Deviations and gaps (decide before release):
 - Photos are not included in encrypted backup (FEATURES R13.1 asks for them). Restoring a backup loses photos.
 - Photos are stored unencrypted in app-private storage. The 20 MB import limit from D-010 is not enforced.
 - Not compiled or run. This environment cannot download Gradle or the Android SDK, so the change was checked by reading only.
+
+## Round 4 (edit everywhere, reminders, chits, accounts)
+
+Built, not compiled in the build sandbox. Build with JDK 17 and SDK 35 before trusting it.
+
+- Accounts: tap an account to edit its name and type, and to switch it in or out of the net worth total (per account). Currency and opening balance stay as they were. Net worth module total counts only accounts switched in; liquidity is unchanged.
+- Database version 15, migration 14 to 15: `accounts.includeInNetWorth` (default on) and table `chit_instalments`.
+- Reminders: each reminder opens what it is about. Chit reminders open the chit, loan reminders open the borrower, pledge reminders open Pledges, obligation and recurring reminders open their lists, valuation reminders open Inventory.
+- Chits: "Edit chit details" changes name, installment, period, total, paid count, bids, commission, organiser and first date. Prize and winning bid are kept.
+- Chits: each paid installment can be edited to the amount actually paid. Tap a paid row; "Use monthly" goes back to the monthly amount. Totals, net position and returns use these amounts.
+
+Not done (needs a decision, see the reply):
+- Return percentage per instrument (which instruments, and simple or annualised).
+- Backup to a server (no server, URL or login exists in the repo).
+- Roundup as a monthly adjustment that makes each account match its real balance.
+- Editing transactions that come from modules (opening balances, transfers, trades, instalment payments). Only money-in and money-out entries are editable.

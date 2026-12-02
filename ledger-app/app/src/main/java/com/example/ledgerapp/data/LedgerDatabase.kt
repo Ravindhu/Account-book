@@ -1,6 +1,7 @@
 package com.example.ledgerapp.data
 
 import android.content.Context
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Embedded
@@ -28,6 +29,16 @@ data class AccountEntity(
     val openingDate: String,
     val sortOrder: Int,
     val createdAt: Long,
+    /** Whether this account counts in the net worth total. */
+    @ColumnInfo(defaultValue = "1") val includeInNetWorth: Boolean = true,
+)
+
+/** The amount actually paid for one instalment of a chit, when it differs from the monthly amount. */
+@Entity(tableName = "chit_instalments", primaryKeys = ["chitId", "installment"])
+data class ChitInstalmentEntity(
+    val chitId: String,
+    val installment: Int,
+    val amountMinor: Long,
 )
 
 @Entity(tableName = "ledger_transactions")
@@ -334,6 +345,9 @@ abstract class AccountDao {
 
     @Insert
     protected abstract suspend fun insertAttachments(attachments: List<EntryAttachmentEntity>)
+
+    @Update
+    abstract suspend fun updateAccount(account: AccountEntity)
 
     @Query("DELETE FROM postings WHERE transactionId = :transactionId")
     protected abstract suspend fun deletePostingsOf(transactionId: String)
@@ -650,6 +664,15 @@ abstract class ChitDao {
 
     @Query("SELECT * FROM chits ORDER BY createdAt")
     abstract suspend fun getAll(): List<ChitEntity>
+
+    @Query("SELECT * FROM chit_instalments")
+    abstract suspend fun getAllInstalments(): List<ChitInstalmentEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract suspend fun setInstalment(row: ChitInstalmentEntity)
+
+    @Query("DELETE FROM chit_instalments WHERE chitId = :chitId AND installment = :installment")
+    abstract suspend fun clearInstalment(chitId: String, installment: Int)
 }
 
 val MIGRATION_6_7 = object : Migration(6, 7) {
@@ -860,6 +883,17 @@ fun seedDefaultSubCategories(db: SupportSQLiteDatabase) {
     }
 }
 
+val MIGRATION_14_15 = object : Migration(14, 15) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `accounts` ADD COLUMN `includeInNetWorth` INTEGER NOT NULL DEFAULT 1")
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `chit_instalments` (`chitId` TEXT NOT NULL, " +
+                "`installment` INTEGER NOT NULL, `amountMinor` INTEGER NOT NULL, " +
+                "PRIMARY KEY(`chitId`, `installment`))",
+        )
+    }
+}
+
 val MIGRATION_13_14 = object : Migration(13, 14) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL("ALTER TABLE `ledger_transactions` ADD COLUMN `fieldsJson` TEXT")
@@ -937,11 +971,12 @@ abstract class CustomCategoryDao {
         ObligationEventEntity::class,
         CustomCategoryEntity::class,
         EntryAttachmentEntity::class,
+        ChitInstalmentEntity::class,
         BusinessEntity::class,
         InstallmentEntity::class,
         SubCategoryEntity::class,
     ],
-    version = 14,
+    version = 15,
     exportSchema = false,
 )
 abstract class LedgerDatabase : RoomDatabase() {
@@ -993,7 +1028,7 @@ abstract class LedgerDatabase : RoomDatabase() {
                         seedDefaultSubCategories(db)
                     }
                 })
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15)
                 .build()
         }
     }

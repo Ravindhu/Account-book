@@ -52,7 +52,10 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
+import androidx.compose.foundation.clickable
+import com.example.ledgerapp.data.ChitInstalmentEntity
 import androidx.compose.material3.Text
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.Icons
@@ -163,6 +166,7 @@ class MainActivity : FragmentActivity() {
     private val borrowers = mutableStateListOf<BorrowerEntity>()
     private val loans = mutableStateListOf<LoanEntity>()
     private val chits = mutableStateListOf<ChitEntity>()
+    private val chitInstalments = mutableStateListOf<ChitInstalmentEntity>()
     private val pfAccounts = mutableStateListOf<PfEntity>()
     private val trades = mutableStateListOf<TradeEntity>()
     private val prices = mutableStateListOf<SymbolPriceEntity>()
@@ -264,7 +268,10 @@ class MainActivity : FragmentActivity() {
                     onArchive = { id, reason -> setBorrowerArchived(id, reason) },
                     onReopen = { id -> setBorrowerArchived(id, null) },
                     chits = chits,
+                    chitInstalments = chitInstalments,
                     onSaveChit = ::saveChit,
+                    onEditChit = ::editChit,
+                    onSetChitInstalment = ::setChitInstalment,
                     onMarkChitPaid = ::markChitPaid,
                     onRecordPrize = ::recordChitPrize,
                     pfAccounts = pfAccounts,
@@ -726,6 +733,67 @@ class MainActivity : FragmentActivity() {
             } catch (error: SQLException) {
                 Log.e(TAG, "Could not save chit", error)
                 Toast.makeText(this@MainActivity, "The chit could not be saved. Check device storage.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** Replaces the details of an existing chit. Prize and bid already recorded are kept. */
+    private fun editChit(id: String, values: Map<String, String>) {
+        val chit = chits.firstOrNull { it.id == id } ?: return
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    database.chitDao().update(
+                        chit.copy(
+                            name = values["name"].orEmpty().trim(),
+                            monthly = parseRupees(values["monthly"]),
+                            every = values["every"]?.filter { it.isDigit() }?.toIntOrNull() ?: chit.every,
+                            paid = (values["paid"]?.toIntOrNull() ?: chit.paid).coerceIn(0, values["total"]?.toIntOrNull() ?: chit.total),
+                            total = values["total"]?.toIntOrNull() ?: chit.total,
+                            minBid = values["minBid"]?.toDoubleOrNull() ?: chit.minBid,
+                            commPct = values["commPct"]?.toDoubleOrNull() ?: chit.commPct,
+                            assumedBid = values["assumedBid"]?.toDoubleOrNull(),
+                            organiser = values["organiser"]?.trim()?.ifBlank { null },
+                            startDate = values["startDate"]?.ifBlank { null },
+                        ),
+                    )
+                }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not update chit", error)
+                Toast.makeText(this@MainActivity, "The chit could not be saved. Check device storage.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** Sets the amount paid for one instalment, or removes it (null) so the monthly amount applies again. */
+    private fun setChitInstalment(chitId: String, installment: Int, amountMinor: Long?) {
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    if (amountMinor == null) {
+                        database.chitDao().clearInstalment(chitId, installment)
+                    } else {
+                        database.chitDao().setInstalment(ChitInstalmentEntity(chitId, installment, amountMinor))
+                    }
+                }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not update instalment", error)
+                Toast.makeText(this@MainActivity, "The instalment could not be saved.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** Saves a changed account name, type or net-worth switch. The currency and balance are not changed here. */
+    private fun updateAccount(account: AccountEntity) {
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) { database.accountDao().updateAccount(account) }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not update account", error)
+                Toast.makeText(this@MainActivity, "The account could not be saved. Check device storage.", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -1528,6 +1596,9 @@ class MainActivity : FragmentActivity() {
             val loadedChits = withContext(Dispatchers.IO) { database.chitDao().getAll() }
             chits.clear()
             chits.addAll(loadedChits)
+            val loadedInstalments = withContext(Dispatchers.IO) { database.chitDao().getAllInstalments() }
+            chitInstalments.clear()
+            chitInstalments.addAll(loadedInstalments)
             val loadedPf = withContext(Dispatchers.IO) { database.pfDao().getAll() }
             val loadedTrades = withContext(Dispatchers.IO) { database.tradeDao().getAll() }
             val loadedPrices = withContext(Dispatchers.IO) { database.symbolPriceDao().getAll() }
@@ -1727,6 +1798,9 @@ private fun AccountBookScreen(
     onArchive: (String, String) -> Unit,
     onReopen: (String) -> Unit,
     chits: List<ChitEntity>,
+    chitInstalments: List<ChitInstalmentEntity>,
+    onEditChit: (String, Map<String, String>) -> Unit,
+    onSetChitInstalment: (String, Int, Long?) -> Unit,
     onSaveChit: (Map<String, String>) -> Unit,
     onMarkChitPaid: (String) -> Unit,
     onRecordPrize: (String, Map<String, String>) -> Unit,
@@ -1842,10 +1916,13 @@ private fun AccountBookScreen(
             onDeleteObligation = onDeleteObligation,
             onReleasePledge = onReleasePledge,
             accountsContent = {
-                AccountsScreen(accounts = accounts, onSaveAccount = onSaveAccount)
+                AccountsScreen(accounts = accounts, onSaveAccount = onSaveAccount, onUpdateAccount = ::updateAccount)
             },
             onSaveCategoryEntry = onSaveCategoryEntry,
             entryAttachments = entryAttachments,
+            chitInstalments = chitInstalments,
+            onEditChit = onEditChit,
+            onSetChitInstalment = onSetChitInstalment,
         )
     }
 }
@@ -2053,15 +2130,32 @@ private fun AccountSetupScreen(
 private fun AccountsScreen(
     accounts: List<AccountWithBalance>,
     onSaveAccount: (String, AccountType, Money, String?) -> Unit,
+    onUpdateAccount: (AccountEntity) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var isAddingAccount by rememberSaveable { mutableStateOf(false) }
+    var editingId by rememberSaveable { mutableStateOf<String?>(null) }
     if (isAddingAccount) {
         AccountSetupScreen(onSaveAccount = { name, type, openingBalance, fxRate ->
             onSaveAccount(name, type, openingBalance, fxRate)
             isAddingAccount = false
         })
         return
+    }
+    editingId?.let { id ->
+        val row = accounts.firstOrNull { it.account.id == id }
+        if (row != null) {
+            AccountEditScreen(
+                row = row,
+                onBack = { editingId = null },
+                onSave = { name, type, include ->
+                    onUpdateAccount(row.account.copy(name = name, type = type.name, includeInNetWorth = include))
+                    editingId = null
+                },
+            )
+            return
+        }
+        editingId = null
     }
     Column(
         modifier = modifier
@@ -2090,6 +2184,7 @@ private fun AccountsScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .clickable { editingId = row.account.id }
                             .padding(16.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
@@ -2097,7 +2192,8 @@ private fun AccountsScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(row.account.name, style = MaterialTheme.typography.titleMedium)
                             Text(
-                                AccountType.valueOf(row.account.type).label,
+                                AccountType.valueOf(row.account.type).label +
+                                    if (row.account.includeInNetWorth) "" else " · left out of net worth",
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                         }
@@ -2120,6 +2216,76 @@ private fun AccountsScreen(
     }
 }
 
+
+/** Edits an account's name, type and whether it counts in net worth. The currency and opening balance stay as they were. */
+@Composable
+private fun AccountEditScreen(
+    row: AccountWithBalance,
+    onBack: () -> Unit,
+    onSave: (String, AccountType, Boolean) -> Unit,
+) {
+    var name by rememberSaveable { mutableStateOf(row.account.name) }
+    var type by rememberSaveable { mutableStateOf(AccountType.valueOf(row.account.type)) }
+    var include by rememberSaveable { mutableStateOf(row.account.includeInNetWorth) }
+    var validationMessage by remember { mutableStateOf<String?>(null) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(24.dp),
+    ) {
+        Text("Edit account", style = MaterialTheme.typography.headlineMedium)
+        Text(
+            "${row.account.currency} · balance ${formatMinorUnits(row.balanceMinor)}. The balance changes only through entries.",
+            modifier = Modifier.padding(top = 6.dp),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        OutlinedTextField(
+            value = name,
+            onValueChange = { name = it; validationMessage = null },
+            label = { Text("Account name") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+        )
+        Text("Type", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 16.dp))
+        AccountType.entries.forEach { option ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { type = option },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(selected = option == type, onClick = { type = option })
+                Text(option.label)
+            }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Include in net worth total", style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    if (include) "This account is counted in the total." else "This account is left out of the total.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            Switch(checked = include, onCheckedChange = { include = it })
+        }
+        validationMessage?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp)) }
+        Button(
+            onClick = {
+                val clean = name.trim()
+                if (clean.isEmpty()) validationMessage = "Enter an account name." else onSave(clean, type, include)
+            },
+            modifier = Modifier.fillMaxWidth().padding(top = 20.dp),
+        ) { Text("Save account") }
+        OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("Cancel") }
+    }
+}
 
 private fun formatMinorUnits(minor: Long): String {
     val value = BigDecimal.valueOf(minor, 2).setScale(2)

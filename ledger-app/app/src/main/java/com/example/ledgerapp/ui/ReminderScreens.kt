@@ -55,7 +55,7 @@ fun AlertsBar(count: Int, onAlerts: () -> Unit) {
 }
 
 @Composable
-fun ReminderScreen(reminders: List<Reminder>, leadDays: Int, onBack: () -> Unit) {
+fun ReminderScreen(reminders: List<Reminder>, leadDays: Int, onBack: () -> Unit, onOpen: (Reminder) -> Unit = {}) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -73,7 +73,13 @@ fun ReminderScreen(reminders: List<Reminder>, leadDays: Int, onBack: () -> Unit)
                 Text(group.label, fontWeight = FontWeight.SemiBold)
                 AppCard {
                     items.forEach { reminder ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(if (reminder.target != null) Modifier.clickable { onOpen(reminder) } else Modifier)
+                                .padding(vertical = 4.dp),
+                        ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(reminder.text, fontWeight = FontWeight.SemiBold)
                                 MutedText(reminder.whenText)

@@ -14,6 +14,13 @@ fun timeOf(c: ChitEntity, k: Int): Int = (k - 1) * everyOf(c) + 1
 
 fun poolOf(c: ChitEntity): Long = c.monthly * c.total
 
+/** Amount paid for installment k: the amount recorded for it, otherwise the monthly installment. */
+fun amountOf(c: ChitEntity, amounts: Map<Int, Long>, k: Int): Long = amounts[k] ?: c.monthly
+
+/** Total paid so far across the installments already paid. */
+fun paidTotalOf(c: ChitEntity, amounts: Map<Int, Long>): Long =
+    (1..c.paid.coerceAtMost(c.total)).sumOf { amountOf(c, amounts, it) }
+
 /** Due date of the next instalment still to pay. Null when there is no start date or all are paid. */
 fun nextInstalmentDate(c: ChitEntity): LocalDate? {
     val start = c.startDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: return null
@@ -31,10 +38,10 @@ fun assumedPrize(c: ChitEntity): Long =
     if (c.prize > 0) c.prize else Math.round(poolOf(c) * (1 - bidOf(c) / 100.0)) - commOf(c)
 
 /** Cash flows for the chit. [projected] adds all remaining installments and an assumed prize. */
-fun flows(c: ChitEntity, projected: Boolean, won: Int = c.wonMonth): List<Flow> =
+fun flows(c: ChitEntity, projected: Boolean, won: Int = c.wonMonth, amounts: Map<Int, Long> = emptyMap()): List<Flow> =
     (1..c.total).map { k ->
         var v = 0L
-        if (projected || k <= c.paid) v -= c.monthly
+        if (projected || k <= c.paid) v -= amountOf(c, amounts, k)
         val prize = if (projected) assumedPrize(c) else c.prize
         if (won > 0 && k == won && prize > 0) v += prize
         Flow(k, timeOf(c, k), v)
@@ -93,14 +100,14 @@ data class ChitAnalysis(
     val rows: List<InstallmentRow>,
 )
 
-fun analyseChit(c: ChitEntity): ChitAnalysis {
-    val actual = flows(c, projected = false)
+fun analyseChit(c: ChitEntity, amounts: Map<Int, Long> = emptyMap()): ChitAnalysis {
+    val actual = flows(c, projected = false, amounts = amounts)
     val net = actual.sumOf { it.v }
     val pool = poolOf(c)
     val totalReturn = if (pool > 0) (assumedPrize(c) - pool).toDouble() / pool else 0.0
-    val wonReturn = if (c.prize > 0) annualOf(irr(flows(c, projected = true))) else null
+    val wonReturn = if (c.prize > 0) annualOf(irr(flows(c, projected = true, amounts = amounts))) else null
     val upcoming = if (c.prize > 0) emptyList() else (0 until (c.total - c.paid)).map { c.paid + 1 + it }
-    val whatIf: Map<Int, Double?> = upcoming.associateWith { n -> annualOf(irr(flows(c, projected = true, won = n))) }
+    val whatIf: Map<Int, Double?> = upcoming.associateWith { n -> annualOf(irr(flows(c, projected = true, won = n, amounts = amounts))) }
     val best = upcoming.filter { whatIf[it] != null }.maxByOrNull { whatIf[it]!! }
 
     var running = 0L
@@ -126,7 +133,7 @@ fun analyseChit(c: ChitEntity): ChitAnalysis {
         InstallmentRow(
             n = n,
             month = timeOf(c, n),
-            paidOut = if (n <= c.paid) -c.monthly else null,
+            paidOut = if (n <= c.paid) -amountOf(c, amounts, n) else null,
             prize = if (won) c.prize else null,
             running = running,
             ret = ret,

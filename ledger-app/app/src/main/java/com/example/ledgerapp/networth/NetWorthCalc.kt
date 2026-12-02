@@ -102,6 +102,10 @@ fun netWorthReport(
     val isDemat: (AccountWithBalance) -> Boolean = { it.account.type == AccountType.DEMAT_CASH.name }
 
     val accountsRaw = input.accounts.filterNot { isSecurity(it) || isDemat(it) }.sumOf { inrOf(it, input.foreign) }
+    // Accounts switched off in their own settings are left out of the net worth total only.
+    val accountsInNetWorth = input.accounts
+        .filterNot { isSecurity(it) || isDemat(it) || !it.account.includeInNetWorth }
+        .sumOf { inrOf(it, input.foreign) }
     val securityRaw = input.accounts.filter(isSecurity).sumOf { inrOf(it, input.foreign) }
     val dematCash = input.accounts.filter(isDemat).sumOf { inrOf(it, input.foreign) }
     val holdings = holdingsOf(input.trades, input.prices).sumOf { it.valueMinor ?: 0L }
@@ -131,7 +135,7 @@ fun netWorthReport(
         NetWorthModule(key, label, group, value, included = key !in excluded)
 
     val modules = listOf(
-        module(NetWorthModules.ACCOUNTS, "Bank, cash and wallet accounts", "Cash", accountsRaw),
+        module(NetWorthModules.ACCOUNTS, "Bank, cash and wallet accounts", "Cash", accountsInNetWorth),
         module(NetWorthModules.SECURITY, "Security deposits", "Deposits", securityRaw),
         module(NetWorthModules.TRADING, "Demat cash and trading holdings", "Investments", tradingRaw),
         module(NetWorthModules.PF, "PF accounts", "Investments", pfRaw),

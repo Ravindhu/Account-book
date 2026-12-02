@@ -19,7 +19,23 @@ enum class ReminderGroup(val label: String) {
     NEXT_7("Next 7 days"),
 }
 
-data class Reminder(val kind: String, val text: String, val whenText: String, val group: ReminderGroup)
+/** The screen a reminder opens when tapped. */
+sealed class ReminderTarget {
+    data class Chit(val id: String) : ReminderTarget()
+    data class Borrower(val id: String) : ReminderTarget()
+    data object Pledges : ReminderTarget()
+    data object Obligations : ReminderTarget()
+    data object Recurring : ReminderTarget()
+    data object Inventory : ReminderTarget()
+}
+
+data class Reminder(
+    val kind: String,
+    val text: String,
+    val whenText: String,
+    val group: ReminderGroup,
+    val target: ReminderTarget? = null,
+)
 
 private fun dueWhen(days: Long): String = when {
     days < 0L -> "Overdue by ${-days} days"
@@ -55,18 +71,18 @@ fun buildReminders(
         val due = o.dueDate?.let { LocalDate.parse(it) } ?: return@forEach
         val days = daysUntil(due)
         if (days <= leadDays) {
-            out.add(Reminder("Obligation", "${o.title} due $due", dueWhen(days), groupOf(days)))
+            out.add(Reminder("Obligation", "${o.title} due $due", dueWhen(days), groupOf(days), ReminderTarget.Obligations))
         }
     }
 
     recurringDues.forEach { due ->
         val days = daysUntil(due.date)
-        out.add(Reminder("Recurring", "${due.rule.name} to confirm", dueWhen(days), groupOf(days)))
+        out.add(Reminder("Recurring", "${due.rule.name} to confirm", dueWhen(days), groupOf(days), ReminderTarget.Recurring))
     }
 
     inventory.forEach { item ->
         if (calcInventory(item, today).stale) {
-            out.add(Reminder("Valuation", "${item.name} needs a fresh valuation", "Stale", ReminderGroup.OVERDUE))
+            out.add(Reminder("Valuation", "${item.name} needs a fresh valuation", "Stale", ReminderGroup.OVERDUE, ReminderTarget.Inventory))
         }
     }
 
@@ -76,7 +92,7 @@ fun buildReminders(
             ?: return@forEach
         val days = daysUntil(due)
         if (days <= leadDays) {
-            out.add(Reminder("Pledge", "Pledge with ${p.lender} due $due", dueWhen(days), groupOf(days)))
+            out.add(Reminder("Pledge", "Pledge with ${p.lender} due $due", dueWhen(days), groupOf(days), ReminderTarget.Pledges))
         }
     }
 
@@ -86,7 +102,7 @@ fun buildReminders(
         val days = daysUntil(due)
         if (days <= leadDays) {
             val who = names[loan.borrowerId] ?: "borrower"
-            out.add(Reminder("Loan", "Loan with $who due $due", dueWhen(days), groupOf(days)))
+            out.add(Reminder("Loan", "Loan with $who due $due", dueWhen(days), groupOf(days), ReminderTarget.Borrower(loan.borrowerId)))
         }
     }
 
@@ -95,7 +111,7 @@ fun buildReminders(
         val days = daysUntil(due)
         if (days <= leadDays) {
             val who = c.organiser?.let { " to $it" }.orEmpty()
-            out.add(Reminder("Chit", "${c.name} instalment$who due $due", dueWhen(days), groupOf(days)))
+            out.add(Reminder("Chit", "${c.name} instalment$who due $due", dueWhen(days), groupOf(days), ReminderTarget.Chit(c.id)))
         }
     }
 

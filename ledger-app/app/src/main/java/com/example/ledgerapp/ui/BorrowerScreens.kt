@@ -116,8 +116,10 @@ fun SimpleForm(
     onBack: () -> Unit,
     validate: (Map<String, String>) -> String?,
     onSave: (Map<String, String>) -> Unit,
+    /** Values the form starts with, used when editing an existing record. */
+    initial: Map<String, String> = emptyMap(),
 ) {
-    val values = remember(title) { mutableStateMapOf<String, String>() }
+    val values = remember(title, initial) { mutableStateMapOf<String, String>().apply { putAll(initial) } }
     var error by remember { mutableStateOf<String?>(null) }
 
     Column(

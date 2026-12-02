@@ -59,6 +59,8 @@ import com.example.ledgerapp.data.InventoryEntity
 import com.example.ledgerapp.data.PledgeEntity
 import com.example.ledgerapp.inventory.InventoryKind
 import com.example.ledgerapp.data.EntryAttachmentEntity
+import com.example.ledgerapp.data.ChitInstalmentEntity
+import com.example.ledgerapp.reminders.ReminderTarget
 import com.example.ledgerapp.data.EntryRow
 import java.time.LocalDate
 
@@ -88,6 +90,7 @@ sealed class Route {
     data object Chits : Route()
     data object ChitNew : Route()
     data class ChitDetail(val id: String) : Route()
+    data class ChitEdit(val id: String) : Route()
     data class ChitPrize(val id: String) : Route()
     data object Pf : Route()
     data object PfNew : Route()
@@ -136,6 +139,16 @@ fun ScreenHeader(title: String, onBack: () -> Unit) {
         TextButton(onClick = onBack) { Text("‹ Back", color = Teal) }
         Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
     }
+}
+
+/** Where a reminder's tap leads. */
+private fun ReminderTarget.toRoute(): Route = when (this) {
+    is ReminderTarget.Chit -> Route.ChitDetail(id)
+    is ReminderTarget.Borrower -> Route.BorrowerDetail(id)
+    ReminderTarget.Pledges -> Route.Pledges
+    ReminderTarget.Obligations -> Route.Obligations
+    ReminderTarget.Recurring -> Route.Recurring
+    ReminderTarget.Inventory -> Route.Inventory
 }
 
 @Composable
@@ -208,6 +221,9 @@ fun AppShell(
     onSaveInventory: (InventoryKind, String, Map<String, String>) -> Unit,
     onSavePledge: (String, Map<String, String>) -> Unit,
     entryAttachments: List<EntryAttachmentEntity>,
+    chitInstalments: List<ChitInstalmentEntity>,
+    onEditChit: (String, Map<String, String>) -> Unit,
+    onSetChitInstalment: (String, Int, Long?) -> Unit,
     /** Saves a new entry (editingId null) or replaces the entry with that id. */
     onSaveCategoryEntry: (editingId: String?, kind: String, save: EntrySave) -> Unit,
 ) {
@@ -216,6 +232,10 @@ fun AppShell(
     BackHandler(enabled = route != Route.Tabs) { route = Route.Tabs }
 
     val alertsToday = LocalDate.now()
+    val chitAmounts: Map<String, Map<Int, Long>> = chitInstalments
+        .groupBy { it.chitId }
+        .mapValues { (_, rows) -> rows.associate { it.installment to it.amountMinor } }
+
     val reminders = buildReminders(
         today = alertsToday,
         leadDays = AppSettings.leadDays.toLong(),
@@ -460,10 +480,26 @@ fun AppShell(
                 }
                 Route.Chits -> ChitsScreen(
                     chits = chits,
+                    instalments = chitAmounts,
                     onOpen = { id -> route = Route.ChitDetail(id) },
                     onAdd = { route = Route.ChitNew },
                     onBack = { route = Route.Tabs },
                 )
+                is Route.ChitEdit -> {
+                    val chit = chits.firstOrNull { it.id == current.id }
+                    if (chit == null) {
+                        ComingScreen("Chit", "This chit is no longer available.", onBack = { route = Route.Chits })
+                    } else {
+                        ChitFormScreen(
+                            initial = chit,
+                            onBack = { route = Route.ChitDetail(chit.id) },
+                            onSave = { values ->
+                                onEditChit(chit.id, values)
+                                route = Route.ChitDetail(chit.id)
+                            },
+                        )
+                    }
+                }
                 Route.ChitNew -> ChitFormScreen(
                     onBack = { route = Route.Chits },
                     onSave = { values ->
@@ -478,8 +514,11 @@ fun AppShell(
                     } else {
                         ChitDetailScreen(
                             chit = chit,
+                            amounts = chitAmounts[chit.id].orEmpty(),
                             onMarkPaid = { onMarkChitPaid(chit.id) },
                             onRecordPrize = { route = Route.ChitPrize(chit.id) },
+                            onEdit = { route = Route.ChitEdit(chit.id) },
+                            onSetInstalment = { n, minor -> onSetChitInstalment(chit.id, n, minor) },
                             onBack = { route = Route.Chits },
                         )
                     }
@@ -663,6 +702,7 @@ fun AppShell(
                     reminders = reminders,
                     leadDays = AppSettings.leadDays,
                     onBack = { route = Route.Tabs },
+                    onOpen = { reminder -> reminder.target?.let { route = it.toRoute() } },
                 )
                 Route.Backup -> BackupScreen(
                     backup = backup,
