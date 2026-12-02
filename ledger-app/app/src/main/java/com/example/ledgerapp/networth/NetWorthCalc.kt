@@ -104,7 +104,7 @@ fun netWorthReport(
     val accountsRaw = input.accounts.filterNot { isSecurity(it) || isDemat(it) }.sumOf { inrOf(it, input.foreign) }
     val securityRaw = input.accounts.filter(isSecurity).sumOf { inrOf(it, input.foreign) }
     val dematCash = input.accounts.filter(isDemat).sumOf { inrOf(it, input.foreign) }
-    val holdings = holdingsOf(input.trades, input.prices).sumOf { it.valueMinor }
+    val holdings = holdingsOf(input.trades, input.prices).sumOf { it.valueMinor ?: 0L }
     val tradingRaw = dematCash + holdings
     val pfRaw = input.pf.sumOf { it.balanceMinor }
     val assetsRaw = input.assets.sumOf { entity ->

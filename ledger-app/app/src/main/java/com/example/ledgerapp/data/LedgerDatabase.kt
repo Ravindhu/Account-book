@@ -786,13 +786,17 @@ val MIGRATION_11_12 = object : Migration(11, 12) {
             "CREATE TABLE IF NOT EXISTS `sub_categories` (`id` TEXT NOT NULL, `parent` TEXT NOT NULL, " +
                 "`name` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, PRIMARY KEY(`id`))",
         )
-        // Car sub-categories from the request, so they are there from the start.
-        listOf("Diesel", "Maintenance", "FASTag").forEachIndexed { i, name ->
-            db.execSQL(
-                "INSERT OR IGNORE INTO `sub_categories` (`id`, `parent`, `name`, `createdAt`) " +
-                    "VALUES ('seed-car-$i', 'Car', '$name', $i)",
-            )
-        }
+        seedDefaultSubCategories(db)
+    }
+}
+
+/** Car sub-categories from the request. INSERT OR IGNORE keeps this safe to run more than once. */
+fun seedDefaultSubCategories(db: SupportSQLiteDatabase) {
+    listOf("Diesel", "Maintenance", "FASTag").forEachIndexed { i, name ->
+        db.execSQL(
+            "INSERT OR IGNORE INTO `sub_categories` (`id`, `parent`, `name`, `createdAt`) " +
+                "VALUES ('seed-car-$i', 'Car', '$name', $i)",
+        )
     }
 }
 
@@ -904,6 +908,11 @@ abstract class LedgerDatabase : RoomDatabase() {
                 "account-book.db",
             )
                 .openHelperFactory(SupportOpenHelperFactory(passphrase))
+                .addCallback(object : RoomDatabase.Callback() {
+                    override fun onCreate(db: SupportSQLiteDatabase) {
+                        seedDefaultSubCategories(db)
+                    }
+                })
                 .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)
                 .build()
         }
