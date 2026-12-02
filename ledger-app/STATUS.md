@@ -76,3 +76,25 @@ Not built (gaps still open):
 Deliberate choices to review (see DECISIONS.md):
 - If the phone has no fingerprint and no screen lock, the app opens without a prompt.
 - Auto-lock defaults to 5 minutes away; the lock is off until the user turns it on.
+
+## Round 2 (requested list)
+
+Built, not compiled in the build sandbox (Gradle is blocked there). Build with JDK 17 and SDK 35 before trusting it.
+
+- Trades settle in cash: buy posts an Investments expense, sell posts an Investment sale income, to the chosen INR account.
+- Pledge release: records principal, interest and appraiser charges on the pledge; no ledger entry.
+- Home: swipe pages for the pie, 12-month income and expense bars, and 12-month net worth with the monthly change.
+- Assets: PMS, AIF, unlisted shares and mutual fund types. Assets report sits at the back of the screen.
+- Security deposit account type (counted in net worth, not in bank balances).
+- Net worth covers all modules, with a switch on each module screen to leave it out of the total. Liabilities (money borrowed, pledge loans) count as negatives.
+- Liquidity: FY income less expenses, unpledged gold at 70%, money lent, broker and trading, bank balances. Known overlap: bank balances already include the FY income and expenses, so the figure double-counts that surplus. Kept as the requested formula; review before relying on it.
+- Full net worth report screen.
+- Roundup tracker (tracking only, no postings).
+- Loan write-off (record only, no ledger entry). Written-off loans leave receivables and reminders.
+- Multiple businesses, each with its own transfers and valuations.
+- Instalment plans (EMI): pay next instalment posts an expense.
+- Sub-categories under a main category. Car: Diesel, Maintenance, FASTag seeded. Breakdowns roll sub-categories up to the main category.
+- Launcher icon: adaptive icon (ledger book with a rupee coin).
+- Database version 12, migration 11 to 12.
+
+Open: the organiser (foreman) chit view has not been specified.
