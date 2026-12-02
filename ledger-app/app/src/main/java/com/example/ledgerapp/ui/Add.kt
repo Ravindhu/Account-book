@@ -12,12 +12,17 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -33,6 +38,13 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import com.example.ledgerapp.data.AccountWithBalance
+import com.example.ledgerapp.data.EntryAttachmentEntity
+import com.example.ledgerapp.data.EntryPhotos
+import com.example.ledgerapp.data.EntryRow
+import com.example.ledger.core.model.Money
+import android.net.Uri
+import org.json.JSONArray
+import org.json.JSONObject
 import java.time.LocalDate
 
 @Composable
@@ -64,29 +76,83 @@ fun CategoryPickScreen(kind: String, onPick: (String) -> Unit, onBack: () -> Uni
     }
 }
 
+/** Everything the entry form produces when saved, for both new and edited entries. */
+data class EntrySave(
+    val accountId: String,
+    val amountText: String,
+    val date: LocalDate,
+    val description: String,
+    val fxRate: String?,
+    val storedCategory: String,
+    val fieldsJson: String,
+    val newPhotos: List<Uri>,
+    val keptPhotoIds: List<String>,
+)
+
 @Composable
 fun CategoryFormScreen(
     kind: String,
     category: String,
     accounts: List<AccountWithBalance>,
     subCategories: List<String> = emptyList(),
+    /** The entry being edited, or null for a new entry. */
+    initial: EntryRow? = null,
+    existingPhotos: List<EntryAttachmentEntity> = emptyList(),
     onBack: () -> Unit,
-    onSave: (accountId: String, amountText: String, date: LocalDate, description: String, fxRate: String?, storedCategory: String) -> Unit,
+    onSave: (EntrySave) -> Unit,
 ) {
     val fields = remember(kind, category) { fieldsFor(kind, category) }
-    val values = remember(kind, category) { mutableStateListOf<String>().apply { fields.forEach { add("") } } }
-    var notes by remember(kind, category) { mutableStateOf("") }
-    var accountIndex by remember { mutableIntStateOf(0) }
+    val saved = remember(initial?.id) { savedValues(initial?.fieldsJson) }
+    val values = remember(kind, category, initial) {
+        mutableStateListOf<String>().apply {
+            fields.forEachIndexed { i, _ -> add(saved.getOrElse(i) { "" }) }
+            // The amount and date come from the stored entry, so they are right even for older entries.
+            if (initial != null) {
+                fields.forEachIndexed { i, field ->
+                    when (field.kind) {
+                        FieldKind.AMOUNT -> this[i] = Money(initial.amountMinor, initial.currency).toDecimal().toPlainString()
+                        FieldKind.DATE -> this[i] = initial.date
+                        else -> Unit
+                    }
+                }
+            }
+        }
+    }
+    var notes by remember(kind, category, initial) { mutableStateOf(savedNotes(initial?.fieldsJson)) }
+    var accountIndex by remember(initial) {
+        mutableIntStateOf(maxOf(0, accounts.indexOfFirst { it.account.id == initial?.accountId }))
+    }
     var error by remember { mutableStateOf<String?>(null) }
     val today = remember { LocalDate.now() }
     val amountIndex = fields.indexOfFirst { it.kind == FieldKind.AMOUNT }
     val dateIndex = fields.indexOfFirst { it.kind == FieldKind.DATE }
+    val photoIndex = fields.indexOfFirst { it.kind == FieldKind.PHOTO }
     val isIncome = kind == "INCOME"
     val accent = if (isIncome) IncomeGreen else ExpenseRed
-    var rateText by remember { mutableStateOf("") }
-    var subCategory by remember(kind, category) { mutableStateOf("") }
+    var rateText by remember(initial) { mutableStateOf(initial?.fxRate.orEmpty()) }
+    var subCategory by remember(kind, category, initial) {
+        mutableStateOf(initial?.categoryRef?.let { subCategoryOf(it) }.orEmpty())
+    }
     val storedCategory = if (subCategory.isBlank()) category else category + SUB_CATEGORY_SEPARATOR + subCategory
     val selectedCurrency = accounts.getOrNull(accountIndex)?.account?.currency ?: "INR"
+
+    // Photos: the ones already saved on this entry, and the ones picked in this session.
+    val keptPhotos = remember(initial?.id) {
+        mutableStateListOf<EntryAttachmentEntity>().apply { addAll(existingPhotos) }
+    }
+    val newPhotos = remember(initial?.id) { mutableStateListOf<Uri>() }
+    var photoError by remember { mutableStateOf<String?>(null) }
+    val pickPhotos = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(EntryPhotos.MAX_PER_ENTRY),
+    ) { picked ->
+        val room = EntryPhotos.MAX_PER_ENTRY - keptPhotos.size - newPhotos.size
+        newPhotos.addAll(picked.take(room.coerceAtLeast(0)))
+        photoError = if (picked.size > room) {
+            "Only ${EntryPhotos.MAX_PER_ENTRY} photos can be attached to one entry."
+        } else {
+            null
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -96,7 +162,13 @@ fun CategoryFormScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         ScreenHeader(category, onBack)
-        MutedText(if (isIncome) "Money in" else "Money out")
+        MutedText(
+            when {
+                initial != null -> "Editing this entry. Saving replaces it with the changes."
+                isIncome -> "Money in"
+                else -> "Money out"
+            },
+        )
         if (subCategories.isNotEmpty()) {
             AppCard {
                 Text("Sub-category", fontWeight = FontWeight.SemiBold)
@@ -170,6 +242,20 @@ fun CategoryFormScreen(
                             }
                         }
                     }
+                    // Photos are attached to the entry as a whole, so one section serves every photo field.
+                    FieldKind.PHOTO -> if (i == photoIndex) {
+                        PhotoSection(
+                            label = field.label,
+                            kept = keptPhotos,
+                            added = newPhotos,
+                            error = photoError,
+                            onAdd = {
+                                pickPhotos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            },
+                            onRemoveKept = { keptPhotos.remove(it) },
+                            onRemoveNew = { newPhotos.remove(it) },
+                        )
+                    }
                 }
                 Spacer(Modifier.height(10.dp))
             }
@@ -217,21 +303,81 @@ fun CategoryFormScreen(
                 }
                 if (error == null && account != null) {
                     onSave(
-                        account.account.id,
-                        amountText.replace(",", ""),
-                        date,
-                        buildDescription(storedCategory, fields, values.toList(), notes),
-                        if (selectedCurrency != "INR") rateText.trim() else null,
-                        storedCategory,
+                        EntrySave(
+                            accountId = account.account.id,
+                            amountText = amountText.replace(",", ""),
+                            date = date,
+                            description = buildDescription(storedCategory, fields, values.toList(), notes),
+                            fxRate = if (selectedCurrency != "INR") rateText.trim() else null,
+                            storedCategory = storedCategory,
+                            fieldsJson = encodeEntryValues(values.toList(), notes),
+                            newPhotos = newPhotos.toList(),
+                            keptPhotoIds = keptPhotos.map { it.id },
+                        ),
                     )
                 }
             },
             modifier = Modifier.fillMaxWidth(),
             colors = ButtonDefaults.buttonColors(containerColor = accent),
         ) {
-            Text("Save entry")
+            Text(if (initial != null) "Save changes" else "Save entry")
         }
     }
+}
+
+@Composable
+private fun PhotoSection(
+    label: String,
+    kept: List<EntryAttachmentEntity>,
+    added: List<Uri>,
+    error: String?,
+    onAdd: () -> Unit,
+    onRemoveKept: (EntryAttachmentEntity) -> Unit,
+    onRemoveNew: (Uri) -> Unit,
+) {
+    val count = kept.size + added.size
+    Text(label, fontWeight = FontWeight.SemiBold)
+    MutedText("$count of ${EntryPhotos.MAX_PER_ENTRY} photos")
+    kept.forEachIndexed { index, photo ->
+        PhotoRow("Photo ${index + 1} (saved)") { onRemoveKept(photo) }
+    }
+    added.forEachIndexed { index, uri ->
+        PhotoRow("New photo ${index + 1}") { onRemoveNew(uri) }
+    }
+    OutlinedButton(
+        onClick = onAdd,
+        enabled = count < EntryPhotos.MAX_PER_ENTRY,
+        modifier = Modifier.fillMaxWidth(),
+    ) { Text("Add photos") }
+    error?.let { Text(it, color = ExpenseRed) }
+}
+
+@Composable
+private fun PhotoRow(text: String, onRemove: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        Text(text, modifier = Modifier.weight(1f))
+        TextButton(onClick = onRemove) { Text("Remove", color = ExpenseRed) }
+    }
+}
+
+/** The sub-category part of a stored category reference, or "" when there is none. */
+private fun subCategoryOf(categoryRef: String): String =
+    categoryRef.removePrefix(CATEGORY_REF_PREFIX).substringAfter(SUB_CATEGORY_SEPARATOR, "")
+
+private fun encodeEntryValues(values: List<String>, notes: String): String =
+    JSONObject().put("values", JSONArray(values)).put("notes", notes.trim()).toString()
+
+private fun savedValues(json: String?): List<String> {
+    if (json.isNullOrBlank()) return emptyList()
+    return runCatching {
+        val array = JSONObject(json).getJSONArray("values")
+        List(array.length()) { array.optString(it, "") }
+    }.getOrDefault(emptyList())
+}
+
+private fun savedNotes(json: String?): String {
+    if (json.isNullOrBlank()) return ""
+    return runCatching { JSONObject(json).optString("notes", "") }.getOrDefault("")
 }
 
 /** "Amount (₹)" becomes "Amount (USD)" when the entry is in a foreign-currency account. */

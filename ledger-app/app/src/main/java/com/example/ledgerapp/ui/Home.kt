@@ -2,6 +2,7 @@ package com.example.ledgerapp.ui
 
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -61,6 +62,7 @@ fun HomeContent(
     onOpenNetWorth: () -> Unit = {},
     dueCount: Int = 0,
     onReviewDue: () -> Unit = {},
+    onOpenEntry: (EntryRow) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val inPeriod = entriesInRange(entries, period.range())
@@ -115,17 +117,19 @@ fun HomeContent(
         AppCard {
             Text("Recent entries", fontWeight = FontWeight.SemiBold)
             if (inPeriod.isEmpty()) MutedText("No entries in this period.")
-            inPeriod.take(5).forEach { EntryLine(it) }
+            inPeriod.take(5).forEach { row -> EntryLine(row) { onOpenEntry(row) } }
         }
     }
 }
 
+/** One entry in a list. A tap opens it for editing when [onClick] is given. */
 @Composable
-fun EntryLine(row: EntryRow) {
+fun EntryLine(row: EntryRow, onClick: (() -> Unit)? = null) {
     val isIncome = row.kind == "INCOME"
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {

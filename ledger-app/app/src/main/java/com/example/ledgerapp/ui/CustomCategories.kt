@@ -33,10 +33,13 @@ fun decodeFields(json: String): List<FormField> {
     return (0 until array.length()).map { i ->
         val obj = array.getJSONObject(i)
         val options = obj.getJSONArray("options")
+        val kind = FieldKind.valueOf(obj.getString("kind"))
+        val hint = obj.getString("hint")
         FormField(
-            kind = FieldKind.valueOf(obj.getString("kind")),
+            // Photo fields saved before attachments existed were plain text fields with a placeholder hint.
+            kind = if (kind == FieldKind.TEXT && hint == LEGACY_PHOTO_HINT) FieldKind.PHOTO else kind,
             label = obj.getString("label"),
-            hint = obj.getString("hint"),
+            hint = hint,
             options = (0 until options.length()).map { options.getString(it) },
         )
     }

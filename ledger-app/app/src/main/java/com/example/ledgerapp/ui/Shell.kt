@@ -58,6 +58,7 @@ import com.example.ledgerapp.borrowers.repaymentOutstanding
 import com.example.ledgerapp.data.InventoryEntity
 import com.example.ledgerapp.data.PledgeEntity
 import com.example.ledgerapp.inventory.InventoryKind
+import com.example.ledgerapp.data.EntryAttachmentEntity
 import com.example.ledgerapp.data.EntryRow
 import java.time.LocalDate
 
@@ -67,6 +68,8 @@ sealed class Route {
     data class CategoryEntries(val kind: String, val category: String) : Route()
     data class Pick(val kind: String) : Route()
     data class Form(val kind: String, val category: String) : Route()
+    /** Editing an existing entry; [back] is the screen to return to afterwards. */
+    data class EditEntry(val entry: EntryRow, val back: Route) : Route()
     data class Coming(val title: String, val body: String) : Route()
     data object Assets : Route()
     data object AssetPick : Route()
@@ -204,15 +207,9 @@ fun AppShell(
     onRecordPrize: (String, Map<String, String>) -> Unit,
     onSaveInventory: (InventoryKind, String, Map<String, String>) -> Unit,
     onSavePledge: (String, Map<String, String>) -> Unit,
-    onSaveCategoryEntry: (
-        kind: String,
-        category: String,
-        accountId: String,
-        amountText: String,
-        date: LocalDate,
-        description: String,
-        fxRate: String?,
-    ) -> Unit,
+    entryAttachments: List<EntryAttachmentEntity>,
+    /** Saves a new entry (editingId null) or replaces the entry with that id. */
+    onSaveCategoryEntry: (editingId: String?, kind: String, save: EntrySave) -> Unit,
 ) {
     var tab by remember { mutableStateOf(AppTab.HOME) }
     var route by remember { mutableStateOf<Route>(Route.Tabs) }
@@ -266,6 +263,7 @@ fun AppShell(
                         onOpenFlow = { kind -> route = Route.Breakdown(kind) },
                         dueCount = dueItems(recurring, LocalDate.now()).size,
                         onReviewDue = { route = Route.Recurring },
+                        onOpenEntry = { entry -> route = Route.EditEntry(entry, Route.Tabs) },
                     )
                     AppTab.ACCOUNTS -> accountsContent()
                     AppTab.ADD -> AddPickScreen(onPick = { kind -> route = Route.Pick(kind) })
@@ -308,6 +306,7 @@ fun AppShell(
                     entries = entries,
                     period = period,
                     onBack = { route = Route.Breakdown(current.kind) },
+                    onOpenEntry = { entry -> route = Route.EditEntry(entry, current) },
                 )
                 is Route.Pick -> CategoryPickScreen(
                     kind = current.kind,
@@ -320,10 +319,25 @@ fun AppShell(
                     accounts = accounts,
                     onBack = { route = Route.Pick(current.kind) },
                     subCategories = subCategories.filter { it.parent == current.category }.map { it.name },
-                    onSave = { accountId, amountText, date, description, fxRate, storedCategory ->
-                        onSaveCategoryEntry(current.kind, storedCategory, accountId, amountText, date, description, fxRate)
+                    onSave = { save ->
+                        onSaveCategoryEntry(null, current.kind, save)
                         tab = AppTab.HOME
                         route = Route.Tabs
+                    },
+                )
+                is Route.EditEntry -> CategoryFormScreen(
+                    kind = current.entry.kind,
+                    category = categoryName(current.entry.categoryRef.orEmpty(), current.entry.kind),
+                    accounts = accounts,
+                    subCategories = subCategories
+                        .filter { it.parent == categoryName(current.entry.categoryRef.orEmpty(), current.entry.kind) }
+                        .map { it.name },
+                    initial = current.entry,
+                    existingPhotos = entryAttachments.filter { it.transactionId == current.entry.id },
+                    onBack = { route = current.back },
+                    onSave = { save ->
+                        onSaveCategoryEntry(current.entry.id, current.entry.kind, save)
+                        route = current.back
                     },
                 )
                 Route.Assets -> AssetsScreen(
