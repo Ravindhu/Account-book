@@ -103,6 +103,7 @@ import com.example.ledgerapp.data.ChitEntity
 import com.example.ledgerapp.data.PfEntity
 import com.example.ledgerapp.data.SymbolPriceEntity
 import com.example.ledgerapp.data.TradeEntity
+import com.example.ledgerapp.trading.holdingsOf
 import com.example.ledgerapp.data.BusinessTransferEntity
 import com.example.ledgerapp.data.BusinessValuationEntity
 import com.example.ledgerapp.business.summarizeBusiness
@@ -781,21 +782,72 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    /**
+     * Records the trade and posts its cash side to the chosen INR account:
+     * a buy is an expense of qty x price plus charges ("Investments");
+     * a sell is income of qty x price less charges ("Investment sale").
+     */
     private fun saveTrade(values: Map<String, String>) {
+        val account = accounts.firstOrNull { it.account.currency == "INR" && it.account.name == values["account"] }
+        if (account == null) {
+            Toast.makeText(this, "Choose an INR cash account.", Toast.LENGTH_SHORT).show()
+            return
+        }
         lifecycleScope.launch {
             try {
                 withContext(Dispatchers.IO) {
+                    val quantity = values["quantity"]?.toDoubleOrNull() ?: 0.0
+                    val priceMinor = parseRupees(values["price"])
+                    val chargesMinor = parseRupees(values["charges"])
+                    val isSell = values["side"] == "Sell"
+                    val gross = Math.round(quantity * priceMinor)
+                    val cashMinor = if (isSell) gross - chargesMinor else gross + chargesMinor
+                    val date = values["date"].orEmpty().ifBlank { LocalDate.now().toString() }
+                    val symbol = values["symbol"].orEmpty().trim()
+                    val category = if (isSell) "Investment sale" else "Investments"
+                    if (cashMinor <= 0L) throw SQLException("Trade cash value must be positive")
+
                     database.tradeDao().insert(
                         TradeEntity(
                             id = UUID.randomUUID().toString(),
-                            symbol = values["symbol"].orEmpty().trim(),
-                            side = if (values["side"] == "Sell") "SELL" else "BUY",
+                            symbol = symbol,
+                            side = if (isSell) "SELL" else "BUY",
                             kind = values["kind"].orEmpty(),
-                            quantity = values["quantity"]?.toDoubleOrNull() ?: 0.0,
-                            priceMinor = parseRupees(values["price"]),
-                            chargesMinor = parseRupees(values["charges"]),
-                            tradeDate = values["date"].orEmpty().ifBlank { LocalDate.now().toString() },
+                            quantity = quantity,
+                            priceMinor = priceMinor,
+                            chargesMinor = chargesMinor,
+                            tradeDate = date,
                             createdAt = System.currentTimeMillis(),
+                        ),
+                    )
+                    val transactionId = UUID.randomUUID().toString()
+                    val kind = if (isSell) "INCOME" else "EXPENSE"
+                    database.accountDao().addIncomeOrExpense(
+                        transaction = LedgerTransactionEntity(
+                            id = transactionId,
+                            date = date,
+                            description = "${if (isSell) "Sell" else "Buy"} $quantity x $symbol",
+                            kind = kind,
+                            createdAt = System.currentTimeMillis(),
+                            fxRate = null,
+                        ),
+                        postings = listOf(
+                            PostingEntity(
+                                id = UUID.randomUUID().toString(),
+                                transactionId = transactionId,
+                                accountRef = "ACCOUNT:${account.account.id}",
+                                side = if (isSell) "DEBIT" else "CREDIT",
+                                amountMinor = cashMinor,
+                                currency = "INR",
+                            ),
+                            PostingEntity(
+                                id = UUID.randomUUID().toString(),
+                                transactionId = transactionId,
+                                accountRef = CATEGORY_REF_PREFIX + category,
+                                side = if (isSell) "CREDIT" else "DEBIT",
+                                amountMinor = cashMinor,
+                                currency = "INR",
+                            ),
                         ),
                     )
                 }
@@ -1303,7 +1355,8 @@ class MainActivity : FragmentActivity() {
                 loadedCategories.map { CustomCategory(it.name, it.kind, decodeFields(it.fieldsJson)) },
             )
             netWorth = netWorthMinor(loadedAccounts, foreign) +
-                summarizeBusiness(loadedBizTransfers, loadedBizValuations).valueMinor
+                summarizeBusiness(loadedBizTransfers, loadedBizValuations).valueMinor +
+                holdingsOf(loadedTrades, loadedPrices.associate { it.symbol to it.priceMinor }).sumOf { it.valueMinor }
             storageError = null
         } catch (error: SQLException) {
             Log.e(TAG, "Could not load accounts", error)

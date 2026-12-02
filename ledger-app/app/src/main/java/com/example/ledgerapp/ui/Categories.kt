@@ -84,6 +84,9 @@ val EXPENSE_CATEGORIES: Map<String, List<FormField>> = linkedMapOf(
     "Other" to listOf(
         text("What was it for"), amount("Amount (₹)"), date("Date"),
     ),
+    "Investments" to listOf(
+        text("Instrument", "e.g. Stock A"), amount("Amount (₹)"), date("Date"),
+    ),
 )
 
 /** Entry fields per income category, as in the prototype. Account is chosen separately. */
@@ -100,6 +103,9 @@ val INCOME_CATEGORIES: Map<String, List<FormField>> = linkedMapOf(
     "Rental income" to listOf(
         text("Tenant name"), text("Property", "e.g. Plot 14"), text("Rent for month", "e.g. Dec 2026"),
         amount("Rent received (₹)"), amount("Maintenance deducted (₹)"), date("Date received"),
+    ),
+    "Investment sale" to listOf(
+        text("Instrument", "e.g. Stock A"), amount("Amount (₹)"), date("Date"),
     ),
     "Other income" to listOf(
         choice("Type", "Bonus", "Refund", "Dividend", "Cashback", "Gift received", "Other"),

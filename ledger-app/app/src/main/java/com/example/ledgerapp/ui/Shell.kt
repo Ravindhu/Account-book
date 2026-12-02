@@ -475,6 +475,7 @@ fun AppShell(
                     onBack = { route = Route.Tabs },
                 )
                 Route.TradeNew -> TradeFormScreen(
+                    accountNames = accounts.filter { it.account.currency == "INR" }.map { it.account.name },
                     onBack = { route = Route.Trading },
                     onSave = { values ->
                         onSaveTrade(values)

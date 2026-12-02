@@ -194,14 +194,16 @@ private fun HoldingCard(h: Holding, onSetPrice: (String, String) -> Unit) {
 }
 
 @Composable
-fun TradeFormScreen(onBack: () -> Unit, onSave: (Map<String, String>) -> Unit) {
+fun TradeFormScreen(accountNames: List<String>, onBack: () -> Unit, onSave: (Map<String, String>) -> Unit) {
     SimpleForm(
         title = "Record trade",
-        fields = TRADE_FIELDS,
+        fields = TRADE_FIELDS + AssetField("account", FormField(FieldKind.CHOICE, "Cash account (INR)", options = accountNames)),
         onBack = onBack,
         validate = { v ->
             val qty = v["quantity"]?.toDoubleOrNull() ?: 0.0
             when {
+                accountNames.isEmpty() -> "Add an INR account first."
+                v["account"].isNullOrBlank() -> "Choose the cash account this trade settles in."
                 v["symbol"].orEmpty().isBlank() -> "Enter the symbol."
                 v["side"].isNullOrBlank() -> "Choose Buy or Sell."
                 v["kind"].isNullOrBlank() -> "Choose the trade kind."
