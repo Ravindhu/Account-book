@@ -66,6 +66,7 @@ private fun choicesOf(text: String): List<String> =
 fun CategoriesScreen(
     onNew: () -> Unit,
     onOpen: (kind: String, category: String) -> Unit,
+    onSubs: (kind: String, category: String) -> Unit,
     onBack: () -> Unit,
 ) {
     Column(
@@ -93,6 +94,7 @@ fun CategoriesScreen(
                                 ).joinToString(" · "),
                             )
                         }
+                        TextButton(onClick = { onSubs(kind, name) }) { Text("Subs") }
                         TextButton(onClick = { AppSettings.setCategoryArchived(name, !archived) }) {
                             Text(if (archived) "Restore" else "Archive")
                         }

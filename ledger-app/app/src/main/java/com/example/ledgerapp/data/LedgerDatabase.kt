@@ -111,6 +111,9 @@ data class LoanEntity(
     val dueDate: String,
     val status: String,
     val createdAt: Long,
+    /** Set when the loan is written off as not recoverable. */
+    val writeOffDate: String? = null,
+    val writeOffReason: String? = null,
 )
 
 @Entity(tableName = "chits")
@@ -165,6 +168,7 @@ data class BusinessTransferEntity(
     val amountMinor: Long,
     val transferDate: String,
     val createdAt: Long,
+    val businessId: String? = null,
 )
 
 @Entity(tableName = "business_valuations")
@@ -173,6 +177,37 @@ data class BusinessValuationEntity(
     val amountMinor: Long,
     val valuationDate: String,
     val source: String,
+    val createdAt: Long,
+    val businessId: String? = null,
+)
+
+@Entity(tableName = "businesses")
+data class BusinessEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val createdAt: Long,
+)
+
+/** An instalment plan (EMI). Each paid instalment posts an expense; [paidCount] counts them. */
+@Entity(tableName = "installments")
+data class InstallmentEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val category: String,
+    val accountId: String,
+    val installmentMinor: Long,
+    val totalCount: Int,
+    val paidCount: Int,
+    val startDate: String,
+    val createdAt: Long,
+)
+
+/** A sub-category under a main category, for example Car > Diesel. */
+@Entity(tableName = "sub_categories")
+data class SubCategoryEntity(
+    @PrimaryKey val id: String,
+    val parent: String,
+    val name: String,
     val createdAt: Long,
 )
 
@@ -520,6 +555,9 @@ abstract class BorrowerDao {
 
 @Dao
 abstract class LoanDao {
+    @Query("UPDATE loans SET status = 'WRITTEN_OFF', writeOffDate = :date, writeOffReason = :reason WHERE id = :id")
+    abstract suspend fun writeOff(id: String, date: String, reason: String)
+
     @Insert
     abstract suspend fun insert(loan: LoanEntity)
 
@@ -622,6 +660,12 @@ val MIGRATION_7_8 = object : Migration(7, 8) {
 @Dao
 abstract class BusinessDao {
     @Insert
+    abstract suspend fun insertBusiness(business: BusinessEntity)
+
+    @Query("SELECT * FROM businesses ORDER BY createdAt")
+    abstract suspend fun getBusinesses(): List<BusinessEntity>
+
+    @Insert
     abstract suspend fun insertTransfer(transfer: BusinessTransferEntity)
 
     @Query("SELECT * FROM business_transfers ORDER BY transferDate DESC, createdAt DESC")
@@ -718,6 +762,67 @@ val MIGRATION_10_11 = object : Migration(10, 11) {
     }
 }
 
+val MIGRATION_11_12 = object : Migration(11, 12) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `loans` ADD COLUMN `writeOffDate` TEXT")
+        db.execSQL("ALTER TABLE `loans` ADD COLUMN `writeOffReason` TEXT")
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `businesses` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, " +
+                "`createdAt` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        )
+        // Existing transfers and valuations belong to the one business that was there before.
+        db.execSQL("INSERT OR IGNORE INTO `businesses` (`id`, `name`, `createdAt`) VALUES ('default', 'My business', 0)")
+        db.execSQL("ALTER TABLE `business_transfers` ADD COLUMN `businessId` TEXT")
+        db.execSQL("ALTER TABLE `business_valuations` ADD COLUMN `businessId` TEXT")
+        db.execSQL("UPDATE `business_transfers` SET `businessId` = 'default' WHERE `businessId` IS NULL")
+        db.execSQL("UPDATE `business_valuations` SET `businessId` = 'default' WHERE `businessId` IS NULL")
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `installments` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, " +
+                "`category` TEXT NOT NULL, `accountId` TEXT NOT NULL, `installmentMinor` INTEGER NOT NULL, " +
+                "`totalCount` INTEGER NOT NULL, `paidCount` INTEGER NOT NULL, `startDate` TEXT NOT NULL, " +
+                "`createdAt` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `sub_categories` (`id` TEXT NOT NULL, `parent` TEXT NOT NULL, " +
+                "`name` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        )
+        // Car sub-categories from the request, so they are there from the start.
+        listOf("Diesel", "Maintenance", "FASTag").forEachIndexed { i, name ->
+            db.execSQL(
+                "INSERT OR IGNORE INTO `sub_categories` (`id`, `parent`, `name`, `createdAt`) " +
+                    "VALUES ('seed-car-$i', 'Car', '$name', $i)",
+            )
+        }
+    }
+}
+
+@Dao
+abstract class InstallmentDao {
+    @Insert
+    abstract suspend fun insert(plan: InstallmentEntity)
+
+    @Query("SELECT * FROM installments ORDER BY createdAt")
+    abstract suspend fun getAll(): List<InstallmentEntity>
+
+    @Query("UPDATE installments SET paidCount = :paid WHERE id = :id")
+    abstract suspend fun setPaid(id: String, paid: Int)
+
+    @Query("DELETE FROM installments WHERE id = :id")
+    abstract suspend fun delete(id: String)
+}
+
+@Dao
+abstract class SubCategoryDao {
+    @Insert
+    abstract suspend fun insert(sub: SubCategoryEntity)
+
+    @Query("SELECT * FROM sub_categories ORDER BY createdAt")
+    abstract suspend fun getAll(): List<SubCategoryEntity>
+
+    @Query("DELETE FROM sub_categories WHERE id = :id")
+    abstract suspend fun delete(id: String)
+}
+
 @Dao
 abstract class CustomCategoryDao {
     @Insert
@@ -748,8 +853,11 @@ abstract class CustomCategoryDao {
         ObligationEntity::class,
         ObligationEventEntity::class,
         CustomCategoryEntity::class,
+        BusinessEntity::class,
+        InstallmentEntity::class,
+        SubCategoryEntity::class,
     ],
-    version = 11,
+    version = 12,
     exportSchema = false,
 )
 abstract class LedgerDatabase : RoomDatabase() {
@@ -783,6 +891,10 @@ abstract class LedgerDatabase : RoomDatabase() {
 
     abstract fun customCategoryDao(): CustomCategoryDao
 
+    abstract fun installmentDao(): InstallmentDao
+
+    abstract fun subCategoryDao(): SubCategoryDao
+
     companion object {
         fun open(context: Context, passphrase: ByteArray): LedgerDatabase {
             System.loadLibrary("sqlcipher")
@@ -792,7 +904,7 @@ abstract class LedgerDatabase : RoomDatabase() {
                 "account-book.db",
             )
                 .openHelperFactory(SupportOpenHelperFactory(passphrase))
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)
                 .build()
         }
     }

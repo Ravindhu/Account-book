@@ -1,5 +1,7 @@
 package com.example.ledgerapp.ui
 
+import com.example.ledgerapp.networth.NetWorthModules
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -58,11 +60,13 @@ fun AssetsScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         ScreenHeader("Assets", onBack)
+        NetWorthToggle(NetWorthModules.ASSETS, "Assets in net worth")
         AppCard {
             MutedText("Net total, all assets")
             Text(formatInr(total), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
             MutedText("Chit funds without a valuation are not counted.")
         }
+        Button(onClick = onAdd, modifier = Modifier.fillMaxWidth()) { Text("Add asset") }
         AssetType.entries.forEach { type ->
             val group = parsed.filter { it.second == type }
             if (group.isNotEmpty()) {
@@ -89,7 +93,30 @@ fun AssetsScreen(
                 }
             }
         }
-        Button(onClick = onAdd, modifier = Modifier.fillMaxWidth()) { Text("Add asset") }
+        Text("Report", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        AppCard {
+            AssetType.entries.forEach { type ->
+                val group = parsed.filter { it.second == type }
+                if (group.isNotEmpty()) {
+                    val subtotal = group.sumOf { it.third.value ?: 0L }
+                    val share = if (total > 0L) subtotal * 100 / total else 0L
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(type.label, fontWeight = FontWeight.SemiBold)
+                            MutedText("${group.size} item(s) · $share% of total")
+                        }
+                        Text(formatInr(subtotal), fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+            Row(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Total", fontWeight = FontWeight.SemiBold)
+                Text(formatInr(total), fontWeight = FontWeight.SemiBold)
+            }
+        }
     }
 }
 

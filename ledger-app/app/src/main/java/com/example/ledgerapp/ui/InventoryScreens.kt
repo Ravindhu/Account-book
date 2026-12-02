@@ -1,5 +1,7 @@
 package com.example.ledgerapp.ui
 
+import com.example.ledgerapp.networth.NetWorthModules
+
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -59,6 +61,7 @@ fun InventoryScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         ScreenHeader("Inventory and real estate", onBack)
+        NetWorthToggle(NetWorthModules.INVENTORY, "Gold, property and items in net worth")
         AppCard {
             MutedText("Total value")
             Text(formatInr(total), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
@@ -212,6 +215,7 @@ fun PledgesScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         ScreenHeader("Pledges", onBack)
+        NetWorthToggle(NetWorthModules.PLEDGES, "Pledge loans in net worth")
         AppCard {
             MutedText("Net total, pledge loans")
             Text(formatInr(loanTotal), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)

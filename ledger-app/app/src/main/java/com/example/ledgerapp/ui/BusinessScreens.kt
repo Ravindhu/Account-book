@@ -1,5 +1,6 @@
 package com.example.ledgerapp.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,11 +20,13 @@ import androidx.compose.ui.unit.dp
 import com.example.ledgerapp.assets.AssetField
 import com.example.ledgerapp.assets.parseRupees
 import com.example.ledgerapp.business.BusinessSummary
+import com.example.ledgerapp.data.BusinessEntity
 import com.example.ledgerapp.data.BusinessTransferEntity
 import com.example.ledgerapp.data.BusinessValuationEntity
+import com.example.ledgerapp.networth.NetWorthModules
 
 private val TRANSFER_FIELDS = listOf(
-    AssetField("to", FormField(FieldKind.TEXT, "Sent to", "e.g. My service business")),
+    AssetField("to", FormField(FieldKind.TEXT, "Sent to", "e.g. Supplier or account name")),
     AssetField("amount", FormField(FieldKind.AMOUNT, "Amount (₹)")),
     AssetField("date", FormField(FieldKind.DATE, "Transfer date")),
 )
@@ -34,8 +37,69 @@ private val VALUATION_FIELDS = listOf(
     AssetField("source", FormField(FieldKind.TEXT, "Source", "e.g. CA estimate, registrar rate")),
 )
 
+private val BUSINESS_NAME_FIELDS = listOf(
+    AssetField("name", FormField(FieldKind.TEXT, "Business name", "e.g. Service business")),
+)
+
+@Composable
+fun BusinessListScreen(
+    businesses: List<BusinessEntity>,
+    summaries: Map<String, BusinessSummary>,
+    onOpen: (String) -> Unit,
+    onAdd: () -> Unit,
+    onBack: () -> Unit,
+) {
+    val total = businesses.sumOf { summaries[it.id]?.valueMinor ?: 0L }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        ScreenHeader("Businesses", onBack)
+        AppCard {
+            MutedText("Net total, all businesses")
+            Text(formatInr(total), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+            MutedText("Each business is at cost until a valuation is entered.")
+        }
+        NetWorthToggle(NetWorthModules.BUSINESS, "Businesses in net worth")
+        if (businesses.isEmpty()) AppCard { MutedText("No businesses yet. Add one to start recording transfers.") }
+        businesses.forEach { business ->
+            val summary = summaries[business.id]
+            AppCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable { onOpen(business.id) }.padding(vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(business.name, fontWeight = FontWeight.SemiBold)
+                        MutedText(
+                            summary?.latestValuation?.let { "Valued ${it.valuationDate}" } ?: "At cost",
+                        )
+                    }
+                    Text(formatInr(summary?.valueMinor ?: 0L), fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+        Button(onClick = onAdd, modifier = Modifier.fillMaxWidth()) { Text("+ New business") }
+    }
+}
+
+@Composable
+fun BusinessNameScreen(onBack: () -> Unit, onSave: (String) -> Unit) {
+    SimpleForm(
+        title = "New business",
+        fields = BUSINESS_NAME_FIELDS,
+        onBack = onBack,
+        validate = { v -> if (v["name"].orEmpty().isBlank()) "Enter the business name." else null },
+        onSave = { v -> onSave(v["name"].orEmpty()) },
+    )
+}
+
 @Composable
 fun BusinessScreen(
+    name: String,
     summary: BusinessSummary,
     transfers: List<BusinessTransferEntity>,
     valuations: List<BusinessValuationEntity>,
@@ -50,9 +114,9 @@ fun BusinessScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        ScreenHeader("Business", onBack)
+        ScreenHeader(name, onBack)
         AppCard {
-            MutedText("Net total, business")
+            MutedText("Net total, this business")
             Text(formatInr(summary.valueMinor), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
             MutedText(if (summary.latestValuation == null) "At cost until a valuation is entered" else "Latest valuation")
         }

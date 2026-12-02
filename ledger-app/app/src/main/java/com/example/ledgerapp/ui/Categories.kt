@@ -2,6 +2,12 @@ package com.example.ledgerapp.ui
 
 const val CATEGORY_REF_PREFIX = "EXTERNAL:CATEGORY:"
 
+/** Joins a main category and its sub-category, for example "Car › Diesel". */
+const val SUB_CATEGORY_SEPARATOR = " › "
+
+/** The main category of a name that may carry a sub-category. */
+fun mainCategoryOf(name: String): String = name.substringBefore(SUB_CATEGORY_SEPARATOR)
+
 enum class FieldKind { AMOUNT, DATE, TEXT, CHOICE }
 
 data class FormField(
@@ -43,6 +49,10 @@ val EXPENSE_CATEGORIES: Map<String, List<FormField>> = linkedMapOf(
         amount("Price per litre (₹)"), text("Odometer now (km)", "e.g. 45210"),
         text("Odometer at last fill (km)", "e.g. 44780"),
         text("Mileage (km per litre)", "e.g. 14.5"), date("Date"),
+    ),
+    "Car" to listOf(
+        amount("Amount (₹)"), date("Date"), text("Vehicle", "e.g. Car - Swift"),
+        text("Place or workshop", "e.g. Shell, Anna Nagar"), text("Odometer now (km, optional)"),
     ),
     "Travel" to listOf(
         choice("Mode", "Flight", "Train", "Bus", "Cab", "Hotel", "Other"),
@@ -129,7 +139,7 @@ fun fieldsFor(kind: String, category: String): List<FormField> =
 
 /** Category name for a stored posting reference. Older entries carry no category. */
 fun categoryName(externalRef: String, kind: String): String = when {
-    externalRef.startsWith(CATEGORY_REF_PREFIX) -> externalRef.removePrefix(CATEGORY_REF_PREFIX)
+    externalRef.startsWith(CATEGORY_REF_PREFIX) -> mainCategoryOf(externalRef.removePrefix(CATEGORY_REF_PREFIX))
     kind == "INCOME" -> "Other income"
     else -> "Other"
 }

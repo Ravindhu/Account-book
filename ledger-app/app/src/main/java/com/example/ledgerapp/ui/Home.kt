@@ -2,6 +2,7 @@ package com.example.ledgerapp.ui
 
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -22,6 +23,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.ledgerapp.data.AccountWithBalance
 import com.example.ledgerapp.data.EntryRow
+import com.example.ledgerapp.networth.NetWorthReport
 
 /** Amount in INR paise: rupees as-is, or the foreign amount times the rate typed on the entry. */
 val EntryRow.inrMinor: Long
@@ -54,7 +56,9 @@ fun HomeContent(
     entries: List<EntryRow>,
     period: PeriodState,
     netWorthMinor: Long,
+    report: NetWorthReport?,
     onOpenFlow: (String) -> Unit,
+    onOpenNetWorth: () -> Unit = {},
     dueCount: Int = 0,
     onReviewDue: () -> Unit = {},
     modifier: Modifier = Modifier,
@@ -92,20 +96,22 @@ fun HomeContent(
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.SemiBold,
             )
-            MutedText("Sum of all account balances")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                MutedText("Liquidity ${formatInr(report?.liquidityMinor ?: 0L)}", modifier = Modifier.weight(1f))
+                TextButton(onClick = onOpenNetWorth) { Text("Full report") }
+            }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             StatTile("Money in", income, IncomeGreen, Modifier.weight(1f)) { onOpenFlow("INCOME") }
             StatTile("Money out", expense, ExpenseRed, Modifier.weight(1f)) { onOpenFlow("EXPENSE") }
         }
         PeriodBar(period)
-        AppCard {
-            Text("Where your income went", fontWeight = FontWeight.SemiBold)
-            MutedText("${period.label()} · slices are % of income")
-            Spacer(Modifier.height(8.dp))
-            RotatingPie(slices, base = income)
-            if (income <= 0L) MutedText("Add income in this period to see the split.")
-        }
+        HomeChartsCard(
+            slices = slices,
+            income = income,
+            pieSubtitle = "${period.label()} · slices are % of income",
+            months = report?.months.orEmpty(),
+        )
         AppCard {
             Text("Recent entries", fontWeight = FontWeight.SemiBold)
             if (inPeriod.isEmpty()) MutedText("No entries in this period.")

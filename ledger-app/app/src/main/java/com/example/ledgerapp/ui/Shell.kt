@@ -46,6 +46,10 @@ import java.time.YearMonth
 import com.example.ledgerapp.data.PfEntity
 import com.example.ledgerapp.data.SymbolPriceEntity
 import com.example.ledgerapp.data.TradeEntity
+import com.example.ledgerapp.data.BusinessEntity
+import com.example.ledgerapp.data.InstallmentEntity
+import com.example.ledgerapp.data.SubCategoryEntity
+import com.example.ledgerapp.networth.NetWorthReport
 import com.example.ledgerapp.trading.holdingsOf
 import com.example.ledgerapp.data.LoanEntity
 import com.example.ledgerapp.data.BorrowerEntity
@@ -87,8 +91,16 @@ sealed class Route {
     data object Trading : Route()
     data object TradeNew : Route()
     data object Business : Route()
-    data object BusinessTransferNew : Route()
-    data object BusinessValuationNew : Route()
+    data class BusinessTransferNew(val businessId: String) : Route()
+    data class BusinessValuationNew(val businessId: String) : Route()
+    data class BusinessDetail(val id: String) : Route()
+    data object BusinessNew : Route()
+    data object FullNetWorth : Route()
+    data object Roundup : Route()
+    data object Installments : Route()
+    data object InstallmentNew : Route()
+    data class SubCategories(val kind: String, val category: String) : Route()
+    data class LoanWriteOff(val loanId: String, val borrowerId: String) : Route()
     data object Recurring : Route()
     data object RecurringNew : Route()
     data object Budgets : Route()
@@ -129,6 +141,17 @@ fun AppShell(
     entries: List<EntryRow>,
     period: PeriodState,
     netWorthMinor: Long,
+    report: NetWorthReport?,
+    businesses: List<BusinessEntity>,
+    onSaveBusiness: (String) -> Unit,
+    installments: List<InstallmentEntity>,
+    onSaveInstallment: (Map<String, String>) -> Unit,
+    onPayInstallment: (InstallmentEntity) -> Unit,
+    onDeleteInstallment: (String) -> Unit,
+    subCategories: List<SubCategoryEntity>,
+    onSaveSubCategory: (String, String) -> Unit,
+    onDeleteSubCategory: (String) -> Unit,
+    onWriteOffLoan: (String, Map<String, String>) -> Unit,
     accountsContent: @Composable () -> Unit,
     assets: List<AssetEntity>,
     onSaveAsset: (AssetType, String, Map<String, String>) -> Unit,
@@ -237,6 +260,8 @@ fun AppShell(
                         entries = entries,
                         period = period,
                         netWorthMinor = netWorthMinor,
+                        report = report,
+                        onOpenNetWorth = { route = Route.FullNetWorth },
                         onOpenFlow = { kind -> route = Route.Breakdown(kind) },
                         dueCount = dueItems(recurring, LocalDate.now()).size,
                         onReviewDue = { route = Route.Recurring },
@@ -263,6 +288,9 @@ fun AppShell(
                         onBackup = { route = Route.Backup },
                         onSettings = { route = Route.Settings },
                         onCategories = { route = Route.Categories },
+                        onNetWorth = { route = Route.FullNetWorth },
+                        onRoundup = { route = Route.Roundup },
+                        onInstallments = { route = Route.Installments },
                         onComing = { title, body -> route = Route.Coming(title, body) },
                     )
                 }
@@ -290,8 +318,9 @@ fun AppShell(
                     category = current.category,
                     accounts = accounts,
                     onBack = { route = Route.Pick(current.kind) },
-                    onSave = { accountId, amountText, date, description, fxRate ->
-                        onSaveCategoryEntry(current.kind, current.category, accountId, amountText, date, description, fxRate)
+                    subCategories = subCategories.filter { it.parent == current.category }.map { it.name },
+                    onSave = { accountId, amountText, date, description, fxRate, storedCategory ->
+                        onSaveCategoryEntry(current.kind, storedCategory, accountId, amountText, date, description, fxRate)
                         tab = AppTab.HOME
                         route = Route.Tabs
                     },
@@ -384,6 +413,7 @@ fun AppShell(
                             row = row,
                             loans = loans.filter { it.borrowerId == row.id }.sortedByDescending { it.createdAt },
                             onRepay = onRepay,
+                            onWriteOff = { loanId -> route = Route.LoanWriteOff(loanId, current.id) },
                             onGiveAgain = { route = Route.BorrowerLoanNew(row.id) },
                             onArchive = { route = Route.BorrowerArchive(row.id) },
                             onReopen = { onReopen(row.id) },
@@ -482,26 +512,87 @@ fun AppShell(
                         route = Route.Trading
                     },
                 )
-                Route.Business -> BusinessScreen(
-                    summary = summarizeBusiness(bizTransfers, bizValuations),
-                    transfers = bizTransfers,
-                    valuations = bizValuations,
-                    onAddTransfer = { route = Route.BusinessTransferNew },
-                    onAddValuation = { route = Route.BusinessValuationNew },
+                Route.Business -> BusinessListScreen(
+                    businesses = businesses,
+                    summaries = businesses.associate { b ->
+                        b.id to summarizeBusiness(
+                            bizTransfers.filter { it.businessId == b.id },
+                            bizValuations.filter { it.businessId == b.id },
+                        )
+                    },
+                    onOpen = { id -> route = Route.BusinessDetail(id) },
+                    onAdd = { route = Route.BusinessNew },
                     onBack = { route = Route.Tabs },
                 )
-                Route.BusinessTransferNew -> TransferFormScreen(
+                Route.BusinessNew -> BusinessNameScreen(
                     onBack = { route = Route.Business },
-                    onSave = { values ->
-                        onSaveTransfer(values)
+                    onSave = { name ->
+                        onSaveBusiness(name)
                         route = Route.Business
                     },
                 )
-                Route.BusinessValuationNew -> ValuationFormScreen(
-                    onBack = { route = Route.Business },
+                is Route.BusinessDetail -> {
+                    val business = businesses.firstOrNull { it.id == current.id }
+                    if (business == null) {
+                        ComingScreen("Business", "This business is no longer available.", onBack = { route = Route.Business })
+                    } else {
+                        val transfers = bizTransfers.filter { it.businessId == business.id }
+                        val valuations = bizValuations.filter { it.businessId == business.id }
+                        BusinessScreen(
+                            name = business.name,
+                            summary = summarizeBusiness(transfers, valuations),
+                            transfers = transfers,
+                            valuations = valuations,
+                            onAddTransfer = { route = Route.BusinessTransferNew(business.id) },
+                            onAddValuation = { route = Route.BusinessValuationNew(business.id) },
+                            onBack = { route = Route.Business },
+                        )
+                    }
+                }
+                is Route.BusinessTransferNew -> TransferFormScreen(
+                    onBack = { route = Route.BusinessDetail(current.businessId) },
                     onSave = { values ->
-                        onSaveValuation(values)
-                        route = Route.Business
+                        onSaveTransfer(values + ("businessId" to current.businessId))
+                        route = Route.BusinessDetail(current.businessId)
+                    },
+                )
+                is Route.BusinessValuationNew -> ValuationFormScreen(
+                    onBack = { route = Route.BusinessDetail(current.businessId) },
+                    onSave = { values ->
+                        onSaveValuation(values + ("businessId" to current.businessId))
+                        route = Route.BusinessDetail(current.businessId)
+                    },
+                )
+                Route.FullNetWorth -> NetWorthReportScreen(report = report, onBack = { route = Route.Tabs })
+                Route.Roundup -> RoundupScreen(entries = entries, onBack = { route = Route.Tabs })
+                Route.Installments -> InstallmentsScreen(
+                    plans = installments,
+                    onAdd = { route = Route.InstallmentNew },
+                    onPay = onPayInstallment,
+                    onDelete = onDeleteInstallment,
+                    onBack = { route = Route.Tabs },
+                )
+                Route.InstallmentNew -> InstallmentFormScreen(
+                    accountNames = accounts.filter { it.account.currency == "INR" }.map { it.account.name },
+                    categoryNames = categoriesFor("EXPENSE"),
+                    onBack = { route = Route.Installments },
+                    onSave = { values ->
+                        onSaveInstallment(values)
+                        route = Route.Installments
+                    },
+                )
+                is Route.SubCategories -> SubCategoriesScreen(
+                    parent = current.category,
+                    subs = subCategories.filter { it.parent == current.category },
+                    onAdd = { name -> onSaveSubCategory(current.category, name) },
+                    onDelete = onDeleteSubCategory,
+                    onBack = { route = Route.Categories },
+                )
+                is Route.LoanWriteOff -> WriteOffFormScreen(
+                    onBack = { route = Route.BorrowerDetail(current.borrowerId) },
+                    onSave = { values ->
+                        onWriteOffLoan(current.loanId, values)
+                        route = Route.BorrowerDetail(current.borrowerId)
                     },
                 )
                 Route.Recurring -> RecurringScreen(
@@ -577,6 +668,7 @@ fun AppShell(
                 Route.Categories -> CategoriesScreen(
                     onNew = { route = Route.NewCategory },
                     onOpen = { kind, category -> route = Route.CategoryEntries(kind, category) },
+                    onSubs = { kind, category -> route = Route.SubCategories(kind, category) },
                     onBack = { route = Route.Tabs },
                 )
                 Route.NewCategory -> NewCategoryScreen(
@@ -656,6 +748,9 @@ fun MoreScreen(
     onBackup: () -> Unit,
     onSettings: () -> Unit,
     onCategories: () -> Unit,
+    onNetWorth: () -> Unit,
+    onRoundup: () -> Unit,
+    onInstallments: () -> Unit,
     onComing: (String, String) -> Unit,
 ) {
     Column(
@@ -666,7 +761,7 @@ fun MoreScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("More", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-        LinkList(listOf("Assets" to onAssets, "Inventory and real estate" to onInventory, "Pledges" to onPledges, "Borrowers and loans" to onBorrowers, "Chit funds" to onChits, "PF (EPF, PPF, VPF)" to onPf, "Trading" to onTrading, "Business transfers" to onBusiness, "Recurring entries" to onRecurring, "Budgets" to onBudgets, "Obligations (due dates)" to onObligations, "Reminders" to onReminders, "Backup and restore" to onBackup, "Settings" to onSettings, "Categories" to onCategories))
+        LinkList(listOf("Assets" to onAssets, "Inventory and real estate" to onInventory, "Pledges" to onPledges, "Borrowers and loans" to onBorrowers, "Chit funds" to onChits, "PF (EPF, PPF, VPF)" to onPf, "Trading" to onTrading, "Business transfers" to onBusiness, "Recurring entries" to onRecurring, "Budgets" to onBudgets, "Obligations (due dates)" to onObligations, "Reminders" to onReminders, "Backup and restore" to onBackup, "Settings" to onSettings, "Categories" to onCategories, "Full net worth report" to onNetWorth, "Roundup report" to onRoundup, "Installments (EMI plans)" to onInstallments))
         LinkList(
             COMING_MORE.map { title ->
                 title to { onComing(title, "This section is not in this build yet.") }

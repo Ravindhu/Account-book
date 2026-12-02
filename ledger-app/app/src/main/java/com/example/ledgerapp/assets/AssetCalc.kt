@@ -59,6 +59,32 @@ enum class AssetType(val label: String, val hint: String, val fields: List<Asset
         AssetField("prize", FormField(FieldKind.AMOUNT, "Prize received (₹)")),
         AssetField("valuation", FormField(FieldKind.AMOUNT, "Valuation (optional, manual)")),
     )),
+    PMS("PMS", "Portfolio value", listOf(
+        AssetField("name", FormField(FieldKind.TEXT, "Provider and strategy", "e.g. PMS - Provider A, Strategy X")),
+        AssetField("invested", FormField(FieldKind.AMOUNT, "Amount invested (₹)")),
+        AssetField("start", FormField(FieldKind.DATE, "Start date")),
+        AssetField("current", FormField(FieldKind.AMOUNT, "Current portfolio value (₹)")),
+    )),
+    AIF("AIF", "Commitment and NAV", listOf(
+        AssetField("name", FormField(FieldKind.TEXT, "Fund name", "e.g. AIF Category II - Fund B")),
+        AssetField("commitment", FormField(FieldKind.AMOUNT, "Commitment (₹)")),
+        AssetField("called", FormField(FieldKind.AMOUNT, "Amount called so far (₹)")),
+        AssetField("distributions", FormField(FieldKind.AMOUNT, "Distributions received (₹)")),
+        AssetField("nav", FormField(FieldKind.AMOUNT, "Current NAV or value (₹, optional)")),
+    )),
+    UNLISTED("Unlisted shares", "Shares at fair value", listOf(
+        AssetField("name", FormField(FieldKind.TEXT, "Company name", "e.g. Company X Pvt Ltd")),
+        AssetField("shares", FormField(FieldKind.TEXT, "Number of shares", "e.g. 500")),
+        AssetField("cost", FormField(FieldKind.AMOUNT, "Cost per share (₹)")),
+        AssetField("fair", FormField(FieldKind.AMOUNT, "Fair value per share (₹, optional)")),
+    )),
+    MUTUAL_FUND("Mutual fund", "Units at NAV", listOf(
+        AssetField("name", FormField(FieldKind.TEXT, "Scheme name", "e.g. Equity Fund - Growth")),
+        AssetField("folio", FormField(FieldKind.TEXT, "Folio number (optional)")),
+        AssetField("units", FormField(FieldKind.TEXT, "Units held", "e.g. 245.678")),
+        AssetField("nav", FormField(FieldKind.AMOUNT, "Current NAV per unit (₹)")),
+        AssetField("invested", FormField(FieldKind.AMOUNT, "Amount invested (₹)")),
+    )),
     OTHER("Other", "Manual value", listOf(
         AssetField("name", FormField(FieldKind.TEXT, "Name", "e.g. Office laptop")),
         AssetField("value", FormField(FieldKind.AMOUNT, "Value (₹)")),
@@ -185,6 +211,50 @@ fun calcAsset(type: AssetType, v: Map<String, String>, asOf: LocalDate = LocalDa
                 WorkRow("Prize received", prize),
                 WorkRow("Net outlay", net, minus = true),
                 WorkRow("Value (manual only)", value, total = true),
+            ))
+        }
+        AssetType.PMS -> {
+            val invested = v.paise("invested")
+            val current = v.paise("current")
+            val value = if (current > 0L) current else invested
+            AssetWorkings(value, value - invested, "Gain or loss", listOf(
+                WorkRow("Amount invested", invested),
+                WorkRow("Current value", current.takeIf { it > 0L }),
+                WorkRow("Value now", value, total = true),
+            ))
+        }
+        AssetType.AIF -> {
+            val called = v.paise("called")
+            val distributions = v.paise("distributions")
+            val nav = v.paise("nav")
+            val value = if (nav > 0L) nav else (called - distributions).coerceAtLeast(0L)
+            AssetWorkings(value, distributions, "Distributions received", listOf(
+                WorkRow("Commitment (info only)", v.paise("commitment")),
+                WorkRow("Amount called", called),
+                WorkRow("Distributions", -distributions, minus = true),
+                WorkRow("NAV entered", nav.takeIf { it > 0L }),
+                WorkRow("Value now", value, total = true),
+            ))
+        }
+        AssetType.UNLISTED -> {
+            val shares = v.number("shares")
+            val cost = Math.round(shares * v.paise("cost"))
+            val fair = v.paise("fair")
+            val value = if (fair > 0L) Math.round(shares * fair) else cost
+            AssetWorkings(value, cost, "Cost of shares", listOf(
+                WorkRow("Cost of shares", cost),
+                WorkRow("Fair value per share", fair.takeIf { it > 0L }),
+                WorkRow("Value now", value, total = true),
+            ))
+        }
+        AssetType.MUTUAL_FUND -> {
+            val units = v.number("units")
+            val nav = v.paise("nav")
+            val invested = v.paise("invested")
+            val value = if (nav > 0L) Math.round(units * nav) else invested
+            AssetWorkings(value, invested, "Invested", listOf(
+                WorkRow("Amount invested", invested),
+                WorkRow("Units x NAV", value, total = true),
             ))
         }
         AssetType.OTHER -> {

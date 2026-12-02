@@ -1,5 +1,7 @@
 package com.example.ledgerapp.ui
 
+import com.example.ledgerapp.networth.NetWorthModules
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -65,6 +67,7 @@ fun PfScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         ScreenHeader("PF (EPF, PPF, VPF)", onBack)
+        NetWorthToggle(NetWorthModules.PF, "PF in net worth")
         AppCard {
             MutedText("Net total, PF accounts")
             Text(formatInr(total), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
@@ -139,6 +142,7 @@ fun TradingScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         ScreenHeader("Trading", onBack)
+        NetWorthToggle(NetWorthModules.TRADING, "Demat and trading in net worth")
         AppCard {
             MutedText("Net total, trading (holdings with a price)")
             Text(formatInr(valueTotal), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)

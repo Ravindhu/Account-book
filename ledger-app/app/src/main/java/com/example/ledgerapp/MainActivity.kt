@@ -1,5 +1,7 @@
 package com.example.ledgerapp
 
+import com.example.ledgerapp.networth.NetWorthModules
+
 import com.example.ledgerapp.assets.decodeAssetFields
 import android.view.WindowManager
 import android.os.SystemClock
@@ -103,6 +105,12 @@ import com.example.ledgerapp.data.ChitEntity
 import com.example.ledgerapp.data.PfEntity
 import com.example.ledgerapp.data.SymbolPriceEntity
 import com.example.ledgerapp.data.TradeEntity
+import com.example.ledgerapp.networth.netWorthReport
+import com.example.ledgerapp.networth.NetWorthReport
+import com.example.ledgerapp.networth.NetWorthInput
+import com.example.ledgerapp.data.SubCategoryEntity
+import com.example.ledgerapp.data.InstallmentEntity
+import com.example.ledgerapp.data.BusinessEntity
 import com.example.ledgerapp.trading.holdingsOf
 import com.example.ledgerapp.data.BusinessTransferEntity
 import com.example.ledgerapp.data.BusinessValuationEntity
@@ -135,6 +143,7 @@ import androidx.compose.material3.FilterChip
 import com.example.ledgerapp.ui.AppShell
 import com.example.ledgerapp.ui.CATEGORY_REF_PREFIX
 import com.example.ledgerapp.ui.AppSettings
+import com.example.ledgerapp.ui.NetWorthToggle
 import com.example.ledgerapp.ui.LedgerTheme
 import com.example.ledgerapp.ui.ThemeMode
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -174,7 +183,10 @@ class MainActivity : FragmentActivity() {
         ActivityResultContracts.OpenDocument(),
     ) { uri -> if (uri != null) readRestoreFile(uri) }
     private val obligations = mutableStateListOf<ObligationEntity>()
-    private var netWorth by mutableStateOf(0L)
+    private var netWorthInput by mutableStateOf<NetWorthInput?>(null)
+    private val businesses = mutableStateListOf<BusinessEntity>()
+    private val installments = mutableStateListOf<InstallmentEntity>()
+    private val subCategories = mutableStateListOf<SubCategoryEntity>()
     private var isLoading by mutableStateOf(true)
     private var storageError by mutableStateOf<String?>(null)
     private var locked by mutableStateOf(true)
@@ -224,7 +236,17 @@ class MainActivity : FragmentActivity() {
                     locked = locked,
                     lockMessage = lockMessage,
                     period = period,
-                    netWorthMinor = netWorth,
+                    report = netWorthInput?.let { netWorthReport(it, AppSettings.excludedModules.toSet()) },
+                    businesses = businesses,
+                    onSaveBusiness = ::saveBusiness,
+                    installments = installments,
+                    onSaveInstallment = ::saveInstallment,
+                    onPayInstallment = ::payInstallment,
+                    onDeleteInstallment = ::deleteInstallment,
+                    subCategories = subCategories,
+                    onSaveSubCategory = ::saveSubCategory,
+                    onDeleteSubCategory = ::deleteSubCategory,
+                    onWriteOffLoan = ::writeOffLoan,
                     assets = assets,
                     onSaveAsset = ::saveAsset,
                     inventory = inventory,
@@ -889,6 +911,7 @@ class MainActivity : FragmentActivity() {
                             amountMinor = parseRupees(values["amount"]),
                             transferDate = values["date"].orEmpty().ifBlank { LocalDate.now().toString() },
                             createdAt = System.currentTimeMillis(),
+                            businessId = values["businessId"],
                         ),
                     )
                 }
@@ -911,6 +934,7 @@ class MainActivity : FragmentActivity() {
                             valuationDate = values["date"].orEmpty().ifBlank { LocalDate.now().toString() },
                             source = values["source"].orEmpty().trim(),
                             createdAt = System.currentTimeMillis(),
+                            businessId = values["businessId"],
                         ),
                     )
                 }
@@ -918,6 +942,175 @@ class MainActivity : FragmentActivity() {
             } catch (error: SQLException) {
                 Log.e(TAG, "Could not save valuation", error)
                 Toast.makeText(this@MainActivity, "The valuation could not be saved.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun saveBusiness(name: String) {
+        val clean = name.trim()
+        if (clean.isEmpty()) {
+            Toast.makeText(this, "Enter the business name.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    database.businessDao().insertBusiness(
+                        BusinessEntity(id = UUID.randomUUID().toString(), name = clean, createdAt = System.currentTimeMillis()),
+                    )
+                }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not save business", error)
+                Toast.makeText(this@MainActivity, "The business could not be saved.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun saveInstallment(values: Map<String, String>) {
+        val account = accounts.firstOrNull { it.account.currency == "INR" && it.account.name == values["account"] }
+        val amount = parseRupees(values["amount"])
+        val count = values["count"]?.trim()?.toIntOrNull() ?: 0
+        if (account == null || amount <= 0L || count < 1) {
+            Toast.makeText(this, "Choose an account, an amount and the number of instalments.", Toast.LENGTH_LONG).show()
+            return
+        }
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    database.installmentDao().insert(
+                        InstallmentEntity(
+                            id = UUID.randomUUID().toString(),
+                            name = values["name"].orEmpty().trim(),
+                            category = values["category"].orEmpty(),
+                            accountId = account.account.id,
+                            installmentMinor = amount,
+                            totalCount = count,
+                            paidCount = 0,
+                            startDate = values["start"].orEmpty().ifBlank { LocalDate.now().toString() },
+                            createdAt = System.currentTimeMillis(),
+                        ),
+                    )
+                }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not save instalment plan", error)
+                Toast.makeText(this@MainActivity, "The instalment plan could not be saved.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** Posts the next instalment as an expense on the plan's account and counts it as paid. */
+    private fun payInstallment(plan: InstallmentEntity) {
+        if (plan.paidCount >= plan.totalCount) return
+        val number = plan.paidCount + 1
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val transactionId = UUID.randomUUID().toString()
+                    database.accountDao().addIncomeOrExpense(
+                        transaction = LedgerTransactionEntity(
+                            id = transactionId,
+                            date = LocalDate.now().toString(),
+                            description = "${plan.name} · instalment $number of ${plan.totalCount}",
+                            kind = "EXPENSE",
+                            createdAt = System.currentTimeMillis(),
+                            fxRate = null,
+                        ),
+                        postings = listOf(
+                            PostingEntity(
+                                id = UUID.randomUUID().toString(),
+                                transactionId = transactionId,
+                                accountRef = "ACCOUNT:${plan.accountId}",
+                                side = "CREDIT",
+                                amountMinor = plan.installmentMinor,
+                                currency = "INR",
+                            ),
+                            PostingEntity(
+                                id = UUID.randomUUID().toString(),
+                                transactionId = transactionId,
+                                accountRef = CATEGORY_REF_PREFIX + plan.category,
+                                side = "DEBIT",
+                                amountMinor = plan.installmentMinor,
+                                currency = "INR",
+                            ),
+                        ),
+                    )
+                    database.installmentDao().setPaid(plan.id, number)
+                }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not pay instalment", error)
+                Toast.makeText(this@MainActivity, "The instalment could not be posted.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun deleteInstallment(id: String) {
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) { database.installmentDao().delete(id) }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not delete instalment plan", error)
+                Toast.makeText(this@MainActivity, "The plan could not be deleted.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun saveSubCategory(parent: String, name: String) {
+        val clean = name.trim()
+        if (clean.isEmpty() || subCategories.any { it.parent == parent && it.name.equals(clean, ignoreCase = true) }) {
+            Toast.makeText(this, "Enter a new sub-category name.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    database.subCategoryDao().insert(
+                        SubCategoryEntity(
+                            id = UUID.randomUUID().toString(),
+                            parent = parent,
+                            name = clean,
+                            createdAt = System.currentTimeMillis(),
+                        ),
+                    )
+                }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not save sub-category", error)
+                Toast.makeText(this@MainActivity, "The sub-category could not be saved.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun deleteSubCategory(id: String) {
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) { database.subCategoryDao().delete(id) }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not delete sub-category", error)
+                Toast.makeText(this@MainActivity, "The sub-category could not be deleted.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** Records a loan as written off. It stops counting as money to come back; no ledger entry is posted. */
+    private fun writeOffLoan(loanId: String, values: Map<String, String>) {
+        val reason = values["reason"].orEmpty().trim()
+        if (reason.isEmpty()) {
+            Toast.makeText(this, "Enter the reason for the write-off.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val date = values["date"].orEmpty().ifBlank { LocalDate.now().toString() }
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) { database.loanDao().writeOff(loanId, date, reason) }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not write off loan", error)
+                Toast.makeText(this@MainActivity, "The write-off could not be saved.", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -1340,9 +1533,18 @@ class MainActivity : FragmentActivity() {
             bizTransfers.addAll(loadedBizTransfers)
             bizValuations.clear()
             bizValuations.addAll(loadedBizValuations)
+            val loadedBusinesses = withContext(Dispatchers.IO) { database.businessDao().getBusinesses() }
+            businesses.clear()
+            businesses.addAll(loadedBusinesses)
             val loadedRecurring = withContext(Dispatchers.IO) { database.recurringDao().getAll() }
             recurring.clear()
             recurring.addAll(loadedRecurring)
+            val loadedInstallments = withContext(Dispatchers.IO) { database.installmentDao().getAll() }
+            installments.clear()
+            installments.addAll(loadedInstallments)
+            val loadedSubs = withContext(Dispatchers.IO) { database.subCategoryDao().getAll() }
+            subCategories.clear()
+            subCategories.addAll(loadedSubs)
             val loadedBudgets = withContext(Dispatchers.IO) { database.budgetDao().getAll() }
             budgets.clear()
             budgets.addAll(loadedBudgets)
@@ -1354,9 +1556,22 @@ class MainActivity : FragmentActivity() {
             CustomCategories.items.addAll(
                 loadedCategories.map { CustomCategory(it.name, it.kind, decodeFields(it.fieldsJson)) },
             )
-            netWorth = netWorthMinor(loadedAccounts, foreign) +
-                summarizeBusiness(loadedBizTransfers, loadedBizValuations).valueMinor +
-                holdingsOf(loadedTrades, loadedPrices.associate { it.symbol to it.priceMinor }).sumOf { it.valueMinor }
+            netWorthInput = NetWorthInput(
+                accounts = loadedAccounts,
+                foreign = foreign,
+                entries = loadedEntries,
+                assets = loadedAssets,
+                inventory = loadedInventory,
+                pledges = loadedPledges,
+                borrowers = loadedBorrowers,
+                loans = loadedLoans,
+                pf = loadedPf,
+                trades = loadedTrades,
+                prices = loadedPrices.associate { it.symbol to it.priceMinor },
+                businesses = loadedBusinesses,
+                bizTransfers = loadedBizTransfers,
+                bizValuations = loadedBizValuations,
+            )
             storageError = null
         } catch (error: SQLException) {
             Log.e(TAG, "Could not load accounts", error)
@@ -1367,24 +1582,6 @@ class MainActivity : FragmentActivity() {
         } finally {
             isLoading = false
         }
-    }
-
-    /**
-     * Net worth in INR. INR accounts count as they are. Foreign-currency accounts count each
-     * posting at the rate typed on that entry, so the total ties back to the entries.
-     */
-    private fun netWorthMinor(accounts: List<AccountWithBalance>, foreign: List<FxPostingRow>): Long {
-        val inrBalances = accounts.filter { it.account.currency == "INR" }.sumOf { it.balanceMinor }
-        val foreignIds = accounts.filter { it.account.currency != "INR" }
-            .map { "ACCOUNT:${it.account.id}" }
-            .toSet()
-        val foreignInr = foreign
-            .filter { it.accountRef in foreignIds }
-            .sumOf { row ->
-                val signed = if (row.side == "DEBIT") row.amountMinor else -row.amountMinor
-                toInrMinor(signed, row.currency, row.fxRate)
-            }
-        return inrBalances + foreignInr
     }
 
     /** Saves a money-in or money-out entry posted against a category (EXTERNAL:CATEGORY:<name>). */
@@ -1467,7 +1664,17 @@ private fun AccountBookScreen(
     locked: Boolean,
     lockMessage: String,
     period: PeriodState,
-    netWorthMinor: Long,
+    report: NetWorthReport?,
+    businesses: List<BusinessEntity>,
+    onSaveBusiness: (String) -> Unit,
+    installments: List<InstallmentEntity>,
+    onSaveInstallment: (Map<String, String>) -> Unit,
+    onPayInstallment: (InstallmentEntity) -> Unit,
+    onDeleteInstallment: (String) -> Unit,
+    subCategories: List<SubCategoryEntity>,
+    onSaveSubCategory: (String, String) -> Unit,
+    onDeleteSubCategory: (String) -> Unit,
+    onWriteOffLoan: (String, Map<String, String>) -> Unit,
     onAuthenticate: () -> Unit,
     onSaveAccount: (String, AccountType, Money, String?) -> Unit,
     onLockChoice: (Boolean) -> Unit,
@@ -1537,7 +1744,18 @@ private fun AccountBookScreen(
             accounts = accounts,
             entries = entries,
             period = period,
-            netWorthMinor = netWorthMinor,
+            netWorthMinor = report?.netWorthMinor ?: 0L,
+            report = report,
+            businesses = businesses,
+            onSaveBusiness = onSaveBusiness,
+            installments = installments,
+            onSaveInstallment = onSaveInstallment,
+            onPayInstallment = onPayInstallment,
+            onDeleteInstallment = onDeleteInstallment,
+            subCategories = subCategories,
+            onSaveSubCategory = onSaveSubCategory,
+            onDeleteSubCategory = onDeleteSubCategory,
+            onWriteOffLoan = onWriteOffLoan,
             assets = assets,
             onSaveAsset = onSaveAsset,
             inventory = inventory,
@@ -1821,6 +2039,8 @@ private fun AccountsScreen(
             modifier = Modifier.padding(top = 6.dp, bottom = 20.dp),
             style = MaterialTheme.typography.bodyLarge,
         )
+        NetWorthToggle(NetWorthModules.ACCOUNTS, "Bank and cash accounts in net worth")
+        NetWorthToggle(NetWorthModules.SECURITY, "Security deposits in net worth")
         LazyColumn(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(12.dp),

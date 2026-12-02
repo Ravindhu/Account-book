@@ -1,5 +1,7 @@
 package com.example.ledgerapp.ui
 
+import com.example.ledgerapp.networth.NetWorthModules
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -63,6 +65,7 @@ fun BorrowersScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         ScreenHeader("Borrowers and loans", onBack)
+        NetWorthToggle(NetWorthModules.BORROWERS, "Lent and borrowed money in net worth")
         AppCard {
             Row(horizontalArrangement = Arrangement.SpaceBetween) {
                 Column {
@@ -196,6 +199,7 @@ fun BorrowerDetailScreen(
     row: BorrowerRow,
     loans: List<LoanEntity>,
     onRepay: (loanId: String, amountText: String) -> Unit,
+    onWriteOff: (loanId: String) -> Unit,
     onGiveAgain: () -> Unit,
     onArchive: () -> Unit,
     onReopen: () -> Unit,
@@ -220,7 +224,7 @@ fun BorrowerDetailScreen(
         }
         Text("Loans", fontWeight = FontWeight.SemiBold)
         loans.forEach { loan ->
-            LoanCard(loan, onRepay)
+            LoanCard(loan, onRepay, onWriteOff)
         }
         if (loans.isEmpty()) MutedText("No loans recorded.")
         if (row.archived) {
@@ -237,7 +241,7 @@ fun BorrowerDetailScreen(
 }
 
 @Composable
-private fun LoanCard(loan: LoanEntity, onRepay: (String, String) -> Unit) {
+private fun LoanCard(loan: LoanEntity, onRepay: (String, String) -> Unit, onWriteOff: (String) -> Unit) {
     var amount by remember(loan.id) { mutableStateOf("") }
     val open = loan.status == "OPEN"
     AppCard {
@@ -253,7 +257,14 @@ private fun LoanCard(loan: LoanEntity, onRepay: (String, String) -> Unit) {
             }
             Column(horizontalAlignment = androidx.compose.ui.Alignment.End) {
                 Text(formatInr(loan.outstandingMinor), fontWeight = FontWeight.SemiBold)
-                MutedText(if (open) "open" else "closed")
+                MutedText(
+                    when (loan.status) {
+                        "OPEN" -> "open"
+                        "WRITTEN_OFF" -> "written off"
+                        else -> "closed"
+                    },
+                )
+                if (loan.status == "WRITTEN_OFF") loan.writeOffReason?.let { MutedText("Reason: $it") }
             }
         }
         if (open) {
@@ -269,6 +280,21 @@ private fun LoanCard(loan: LoanEntity, onRepay: (String, String) -> Unit) {
                 )
                 Button(onClick = { onRepay(loan.id, amount); amount = "" }) { Text("Record") }
             }
+            OutlinedButton(onClick = { onWriteOff(loan.id) }, modifier = Modifier.fillMaxWidth()) { Text("Write off as not recoverable") }
         }
     }
+}
+
+@Composable
+fun WriteOffFormScreen(onBack: () -> Unit, onSave: (Map<String, String>) -> Unit) {
+    SimpleForm(
+        title = "Write off loan",
+        fields = listOf(
+            AssetField("date", FormField(FieldKind.DATE, "Written off on")),
+            AssetField("reason", FormField(FieldKind.TEXT, "Reason", "e.g. Not recoverable after repeated reminders")),
+        ),
+        onBack = onBack,
+        validate = { v -> if (v["reason"].orEmpty().isBlank()) "Enter the reason." else null },
+        onSave = onSave,
+    )
 }

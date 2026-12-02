@@ -69,8 +69,9 @@ fun CategoryFormScreen(
     kind: String,
     category: String,
     accounts: List<AccountWithBalance>,
+    subCategories: List<String> = emptyList(),
     onBack: () -> Unit,
-    onSave: (accountId: String, amountText: String, date: LocalDate, description: String, fxRate: String?) -> Unit,
+    onSave: (accountId: String, amountText: String, date: LocalDate, description: String, fxRate: String?, storedCategory: String) -> Unit,
 ) {
     val fields = remember(kind, category) { fieldsFor(kind, category) }
     val values = remember(kind, category) { mutableStateListOf<String>().apply { fields.forEach { add("") } } }
@@ -83,6 +84,8 @@ fun CategoryFormScreen(
     val isIncome = kind == "INCOME"
     val accent = if (isIncome) IncomeGreen else ExpenseRed
     var rateText by remember { mutableStateOf("") }
+    var subCategory by remember(kind, category) { mutableStateOf("") }
+    val storedCategory = if (subCategory.isBlank()) category else category + SUB_CATEGORY_SEPARATOR + subCategory
     val selectedCurrency = accounts.getOrNull(accountIndex)?.account?.currency ?: "INR"
 
     Column(
@@ -94,6 +97,24 @@ fun CategoryFormScreen(
     ) {
         ScreenHeader(category, onBack)
         MutedText(if (isIncome) "Money in" else "Money out")
+        if (subCategories.isNotEmpty()) {
+            AppCard {
+                Text("Sub-category", fontWeight = FontWeight.SemiBold)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilterChip(selected = subCategory.isEmpty(), onClick = { subCategory = "" }, label = { Text("None") })
+                    subCategories.forEach { option ->
+                        FilterChip(
+                            selected = subCategory == option,
+                            onClick = { subCategory = if (subCategory == option) "" else option },
+                            label = { Text(option) },
+                        )
+                    }
+                }
+            }
+        }
         AppCard {
             Text("Account", fontWeight = FontWeight.SemiBold)
             if (accounts.isEmpty()) MutedText("Add an account first from the Accounts tab.")
@@ -199,8 +220,9 @@ fun CategoryFormScreen(
                         account.account.id,
                         amountText.replace(",", ""),
                         date,
-                        buildDescription(category, fields, values.toList(), notes),
+                        buildDescription(storedCategory, fields, values.toList(), notes),
                         if (selectedCurrency != "INR") rateText.trim() else null,
+                        storedCategory,
                     )
                 }
             },
