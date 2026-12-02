@@ -228,6 +228,7 @@ fun AppShell(
         pledges = pledges,
         loans = loans,
         borrowers = borrowers,
+        chits = chits,
     )
 
     Scaffold(

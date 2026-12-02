@@ -90,6 +90,8 @@ fun ChitFormScreen(onBack: () -> Unit, onSave: (Map<String, String>) -> Unit) {
         AssetField("minBid", FormField(FieldKind.TEXT, "Minimum bid (%)", "e.g. 1")),
         AssetField("commPct", FormField(FieldKind.TEXT, "Foreman commission (%)", "Only if you run the chit")),
         AssetField("assumedBid", FormField(FieldKind.TEXT, "Assumed bid for what-if (%)", "Blank uses 30")),
+        AssetField("organiser", FormField(FieldKind.TEXT, "Organiser (foreman) name", "e.g. Ravi")),
+        AssetField("startDate", FormField(FieldKind.DATE, "First instalment date")),
     )
     SimpleForm(
         title = "Start a chit",
@@ -156,6 +158,10 @@ fun ChitDetailScreen(
     ) {
         ScreenHeader(chit.name, onBack)
         AppCard {
+            Line("Organiser", chit.organiser ?: "Not set", MaterialTheme.colorScheme.onSurface)
+            nextInstalmentDate(chit)?.let { Line("Next instalment due", it.toString(), ExpenseRed) }
+        }
+        AppCard {
             Text(
                 "Best upcoming installment to take the prize (what-if)",
                 style = MaterialTheme.typography.bodySmall,
@@ -189,7 +195,7 @@ fun ChitDetailScreen(
         AppCard {
             Text("Installment table", fontWeight = FontWeight.SemiBold)
             Text(
-                "Green is your actual return. Blue is a what-if for the next 3 installments, shown only while no prize is won.",
+                "Green is your actual return. Blue is a what-if for every remaining installment, shown only while no prize is won.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
