@@ -345,6 +345,8 @@ class MainActivity : FragmentActivity() {
                     onSavePledge = ::savePledge,
                     onAuthenticate = ::requireUnlock,
                     onSaveAccount = ::saveAccount,
+                    onUpdateAccount = ::updateAccount,
+                    onPostBalanceAdjustment = ::postBalanceAdjustment,
                     onLockChoice = ::setFingerprintLock,
                     onSaveCategoryEntry = ::saveCategoryEntry,
                 )
@@ -1934,6 +1936,8 @@ private fun AccountBookScreen(
     onWriteOffLoan: (String, Map<String, String>) -> Unit,
     onAuthenticate: () -> Unit,
     onSaveAccount: (String, AccountType, Money, String?) -> Unit,
+    onUpdateAccount: (AccountEntity) -> Unit,
+    onPostBalanceAdjustment: (AccountWithBalance, Long) -> Unit,
     onLockChoice: (Boolean) -> Unit,
     entryAttachments: List<EntryAttachmentEntity>,
     onSaveCategoryEntry: (String?, String, EntrySave) -> Unit,
@@ -2072,8 +2076,8 @@ private fun AccountBookScreen(
                 AccountsScreen(
                     accounts = accounts,
                     onSaveAccount = onSaveAccount,
-                    onUpdateAccount = ::updateAccount,
-                    onPostBalanceAdjustment = ::postBalanceAdjustment,
+                    onUpdateAccount = onUpdateAccount,
+                    onPostBalanceAdjustment = onPostBalanceAdjustment,
                 )
             },
             onSaveCategoryEntry = onSaveCategoryEntry,
