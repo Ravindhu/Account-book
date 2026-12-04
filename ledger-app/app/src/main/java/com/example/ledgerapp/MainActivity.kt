@@ -1976,6 +1976,55 @@ class MainActivity : FragmentActivity() {
                         removeAttachmentIds = removedPhotos.map { it.id },
                         attachments = newAttachments,
                     )
+                    // + shortcuts that are bills or fee payments also record what the Obligations and
+                    // Installments forms record, so the entry shows there as paid. Only for new entries.
+                    if (editingId == null) {
+                        val main = mainCategoryOf(save.storedCategory)
+                        if (main in OBLIGATION_SHORTCUT_CATEGORIES) {
+                            val obligationId = UUID.randomUUID().toString()
+                            database.obligationDao().upsert(
+                                ObligationEntity(
+                                    id = obligationId,
+                                    title = save.description.trim(),
+                                    category = main,
+                                    amountMinor = amount.minor,
+                                    cadence = Cadence.ONCE.name,
+                                    dueDate = save.date.toString(),
+                                    accountId = save.accountId,
+                                    createdAt = System.currentTimeMillis(),
+                                ),
+                            )
+                            database.obligationDao().insertEvent(
+                                ObligationEventEntity(
+                                    id = UUID.randomUUID().toString(),
+                                    obligationId = obligationId,
+                                    kind = "PAID",
+                                    eventDate = save.date.toString(),
+                                    reason = null,
+                                    createdAt = System.currentTimeMillis(),
+                                ),
+                            )
+                        }
+                        if (main == "Education") {
+                            val values = runCatching {
+                                val array = JSONObject(save.fieldsJson).getJSONArray("values")
+                                List(array.length()) { array.optString(it, "").trim() }
+                            }.getOrDefault(emptyList())
+                            database.installmentDao().insert(
+                                InstallmentEntity(
+                                    id = UUID.randomUUID().toString(),
+                                    name = values.getOrElse(2) { "" }.ifBlank { save.description.trim() },
+                                    category = main,
+                                    accountId = save.accountId,
+                                    installmentMinor = amount.minor,
+                                    totalCount = 1,
+                                    paidCount = 1,
+                                    startDate = save.date.toString(),
+                                    createdAt = System.currentTimeMillis(),
+                                ),
+                            )
+                        }
+                    }
                     // The database change has committed, so the removed photo files can go.
                     removedPhotos.forEach { EntryPhotos.delete(this@MainActivity, transactionId, it.fileName) }
                 }
@@ -2008,6 +2057,7 @@ class MainActivity : FragmentActivity() {
         const val KEY_THEME_MODE = "theme_mode"
         const val KEY_AUTO_LOCK_MINUTES = "auto_lock_minutes"
         const val KEY_BLOCK_CAPTURE = "block_capture"
+        val OBLIGATION_SHORTCUT_CATEGORIES = setOf("Rent", "Utilities", "Insurance", "Society maintenance", "Property tax")
     }
 }
 
