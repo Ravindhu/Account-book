@@ -110,6 +110,7 @@ import com.example.ledgerapp.data.EntryPhotos
 import com.example.ledgerapp.data.AssetEntity
 import com.example.ledgerapp.data.InventoryEntity
 import com.example.ledgerapp.data.PledgeEntity
+import com.example.ledgerapp.data.PledgePaymentEntity
 import com.example.ledgerapp.data.BorrowerEntity
 import com.example.ledgerapp.data.LoanEntity
 import com.example.ledgerapp.data.ChitEntity
@@ -154,6 +155,7 @@ import com.example.ledgerapp.ui.toInrMinor
 import androidx.compose.material3.FilterChip
 import com.example.ledgerapp.ui.AppShell
 import com.example.ledgerapp.ui.CATEGORY_REF_PREFIX
+import com.example.ledgerapp.ui.isReleased
 import com.example.ledgerapp.ui.mainCategoryOf
 import com.example.ledgerapp.ui.AppSettings
 import com.example.ledgerapp.ui.NetWorthToggle
@@ -1917,10 +1919,105 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    /**
+     * Pledge payment entries from the + button: the lender name must match exactly one active pledge.
+     * The amount paid is split into interest, principal and penalty (the rest), as the Pledges screen expects.
+     */
+    private fun savePledgePayment(editingId: String?, save: EntrySave) {
+        if (editingId != null) {
+            Toast.makeText(this, "Pledge payments cannot be edited here. Delete it and enter it again.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val account = accounts.firstOrNull { it.account.id == save.accountId }
+        if (account == null || account.account.currency != "INR") {
+            Toast.makeText(this, "Choose an INR cash account.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val values = runCatching {
+            val array = JSONObject(save.fieldsJson).getJSONArray("values")
+            List(array.length()) { array.optString(it, "").trim() }
+        }.getOrDefault(emptyList())
+        val lender = values.getOrElse(0) { "" }
+        val amountMinor = parseRupees(save.amountText)
+        val interestMinor = parseRupees(values.getOrElse(2) { "" })
+        val principalMinor = parseRupees(values.getOrElse(3) { "" })
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val matches = database.pledgeDao().getAll()
+                        .filter { !isReleased(it) && it.lender.trim().equals(lender, ignoreCase = true) }
+                    if (matches.size != 1) {
+                        throw IllegalArgumentException(
+                            if (matches.isEmpty()) "No active pledge with lender \"$lender\"."
+                            else "More than one active pledge has that lender name.",
+                        )
+                    }
+                    val penaltyMinor = amountMinor - interestMinor - principalMinor
+                    if (interestMinor < 0L || principalMinor < 0L || penaltyMinor < 0L) {
+                        throw IllegalArgumentException("Interest and principal cannot add up to more than the amount paid.")
+                    }
+                    val transactionId = UUID.randomUUID().toString()
+                    database.accountDao().addIncomeOrExpense(
+                        transaction = LedgerTransactionEntity(
+                            id = transactionId,
+                            date = save.date.toString(),
+                            description = save.description.trim(),
+                            kind = "EXPENSE",
+                            createdAt = System.currentTimeMillis(),
+                            fxRate = null,
+                            fieldsJson = save.fieldsJson,
+                        ),
+                        postings = listOf(
+                            PostingEntity(
+                                id = UUID.randomUUID().toString(),
+                                transactionId = transactionId,
+                                accountRef = "ACCOUNT:${save.accountId}",
+                                side = "CREDIT",
+                                amountMinor = amountMinor,
+                                currency = "INR",
+                            ),
+                            PostingEntity(
+                                id = UUID.randomUUID().toString(),
+                                transactionId = transactionId,
+                                accountRef = CATEGORY_REF_PREFIX + save.storedCategory,
+                                side = "DEBIT",
+                                amountMinor = amountMinor,
+                                currency = "INR",
+                            ),
+                        ),
+                    )
+                    database.pledgePaymentDao().insert(
+                        PledgePaymentEntity(
+                            id = UUID.randomUUID().toString(),
+                            pledgeId = matches.single().id,
+                            date = save.date.toString(),
+                            amountMinor = amountMinor,
+                            interestPartMinor = interestMinor,
+                            principalPartMinor = principalMinor,
+                            penaltyPartMinor = penaltyMinor,
+                            ledgerTransactionId = transactionId,
+                        ),
+                    )
+                }
+                loadAccounts()
+                Toast.makeText(this@MainActivity, "Pledge payment saved.", Toast.LENGTH_SHORT).show()
+            } catch (error: IllegalArgumentException) {
+                Toast.makeText(this@MainActivity, error.message ?: "The pledge payment is invalid.", Toast.LENGTH_LONG).show()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not save pledge payment", error)
+                Toast.makeText(this@MainActivity, "The pledge payment could not be saved.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     private fun saveCategoryEntry(editingId: String?, kind: String, save: EntrySave) {
         val mainCategory = mainCategoryOf(save.storedCategory)
         if (mainCategory == "Investments" || mainCategory == "Investment sale") {
             saveInvestmentEntry(editingId, mainCategory, save)
+            return
+        }
+        if (mainCategory == "Pledge payment") {
+            savePledgePayment(editingId, save)
             return
         }
         lifecycleScope.launch {
