@@ -32,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.ledgerapp.data.InventoryEntity
 import com.example.ledgerapp.data.PledgeEntity
+import com.example.ledgerapp.data.PledgePaymentEntity
 import com.example.ledgerapp.assets.decodeAssetFields
 import com.example.ledgerapp.inventory.InventoryKind
 import com.example.ledgerapp.inventory.calcInventory
@@ -140,7 +141,12 @@ fun InventoryFormScreen(
 }
 
 @Composable
-fun InventoryDetailScreen(item: InventoryEntity, pledges: List<PledgeEntity>, onBack: () -> Unit) {
+fun InventoryDetailScreen(
+    item: InventoryEntity,
+    pledges: List<PledgeEntity>,
+    pledgePayments: List<PledgePaymentEntity>,
+    onBack: () -> Unit,
+) {
     val row = calcInventory(item)
     val itemPledges = pledges.filter { it.itemId == item.id }
     val change = row.value?.let { it - row.cost }
@@ -180,7 +186,7 @@ fun InventoryDetailScreen(item: InventoryEntity, pledges: List<PledgeEntity>, on
             AppCard {
                 Text("Pledged", fontWeight = FontWeight.SemiBold)
                 itemPledges.forEach { pledge ->
-                    val p = calcPledge(pledge, listOf(row))
+                    val p = calcPledge(pledge, listOf(row), pledgePayments)
                     Row(horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(p.lender)
                         Text(formatInr(p.principal))
@@ -195,13 +201,14 @@ fun InventoryDetailScreen(item: InventoryEntity, pledges: List<PledgeEntity>, on
 fun PledgesScreen(
     items: List<InventoryEntity>,
     pledges: List<PledgeEntity>,
+    pledgePayments: List<PledgePaymentEntity>,
     onNew: () -> Unit,
     onRelease: (PledgeEntity) -> Unit,
     onBack: () -> Unit,
 ) {
     val today = remember { LocalDate.now() }
     val itemRows = items.map { calcInventory(it, today) }
-    val rows = pledges.map { it to calcPledge(it, itemRows) }
+    val rows = pledges.map { it to calcPledge(it, itemRows, pledgePayments) }
     val active = pledges.filterNot { isReleased(it) }
     val loanTotal = rows.filterNot { isReleased(it.first) }.sumOf { it.second.principal }
     val pledgedValue = itemRows.filter { r -> active.any { it.itemId == r.id } }.sumOf { it.value ?: 0L }
@@ -222,6 +229,7 @@ fun PledgesScreen(
         }
         rows.forEach { (pledge, p) ->
             val released = isReleased(pledge)
+            val payments = pledgePayments.filter { it.pledgeId == pledge.id }
             AppCard {
                 Row(horizontalArrangement = Arrangement.SpaceBetween) {
                     Column(modifier = Modifier.weight(1f)) {
@@ -229,6 +237,13 @@ fun PledgesScreen(
                         MutedText(p.itemName)
                     }
                     Text(formatInr(p.principal), fontWeight = FontWeight.SemiBold)
+                }
+                MutedText("Original loan ${formatInr(parseRupees(decodeAssetFields(pledge.fieldsJson)["loan"]))}")
+                payments.forEach { pay ->
+                    MutedText(
+                        "Paid ${pay.date}: principal ${formatInr(pay.principalPartMinor)}, " +
+                            "interest ${formatInr(pay.interestPartMinor)}, penalty ${formatInr(pay.penaltyPartMinor)}",
+                    )
                 }
                 if (released) {
                     MutedText("Released ${releaseDate(pledge).ifBlank { "date not set" }}")

@@ -172,6 +172,7 @@ class MainActivity : FragmentActivity() {
     private val assets = mutableStateListOf<AssetEntity>()
     private val inventory = mutableStateListOf<InventoryEntity>()
     private val pledges = mutableStateListOf<PledgeEntity>()
+    private val pledgePayments = mutableStateListOf<PledgePaymentEntity>()
     private val borrowers = mutableStateListOf<BorrowerEntity>()
     private val loans = mutableStateListOf<LoanEntity>()
     private val chits = mutableStateListOf<ChitEntity>()
@@ -285,6 +286,7 @@ class MainActivity : FragmentActivity() {
                     onSaveAsset = ::saveAsset,
                     inventory = inventory,
                     pledges = pledges,
+                    pledgePayments = pledgePayments,
                     borrowers = borrowers,
                     loans = loans,
                     onSaveBorrower = ::saveBorrower,
@@ -1741,6 +1743,9 @@ class MainActivity : FragmentActivity() {
             assets.addAll(loadedAssets)
             val loadedInventory = withContext(Dispatchers.IO) { database.inventoryDao().getAll() }
             val loadedPledges = withContext(Dispatchers.IO) { database.pledgeDao().getAll() }
+            val loadedPledgePayments = withContext(Dispatchers.IO) { database.pledgePaymentDao().getAll() }
+            pledgePayments.clear()
+            pledgePayments.addAll(loadedPledgePayments)
             inventory.clear()
             inventory.addAll(loadedInventory)
             pledges.clear()
@@ -1802,6 +1807,7 @@ class MainActivity : FragmentActivity() {
                 assets = loadedAssets,
                 inventory = loadedInventory,
                 pledges = loadedPledges,
+                pledgePayments = loadedPledgePayments,
                 borrowers = loadedBorrowers,
                 loans = loadedLoans,
                 pf = loadedPf,
@@ -2189,6 +2195,7 @@ private fun AccountBookScreen(
     onSaveAsset: (AssetType, String, Map<String, String>) -> Unit,
     inventory: List<InventoryEntity>,
     pledges: List<PledgeEntity>,
+    pledgePayments: List<PledgePaymentEntity>,
     onSaveInventory: (InventoryKind, String, Map<String, String>) -> Unit,
     onSavePledge: (String, Map<String, String>) -> Unit,
     borrowers: List<BorrowerEntity>,
@@ -2269,6 +2276,7 @@ private fun AccountBookScreen(
             onSaveAsset = onSaveAsset,
             inventory = inventory,
             pledges = pledges,
+            pledgePayments = pledgePayments,
             onSaveInventory = onSaveInventory,
             onSavePledge = onSavePledge,
             borrowers = borrowers,

@@ -17,6 +17,7 @@ import com.example.ledgerapp.data.InventoryEntity
 import com.example.ledgerapp.data.LoanEntity
 import com.example.ledgerapp.data.PfEntity
 import com.example.ledgerapp.data.PledgeEntity
+import com.example.ledgerapp.data.PledgePaymentEntity
 import com.example.ledgerapp.data.TradeEntity
 import com.example.ledgerapp.inventory.calcInventory
 import com.example.ledgerapp.inventory.calcPledge
@@ -49,6 +50,7 @@ data class NetWorthInput(
     val assets: List<AssetEntity>,
     val inventory: List<InventoryEntity>,
     val pledges: List<PledgeEntity>,
+    val pledgePayments: List<PledgePaymentEntity> = emptyList(),
     val borrowers: List<BorrowerEntity>,
     val loans: List<LoanEntity>,
     val pf: List<PfEntity>,
@@ -128,7 +130,7 @@ fun netWorthReport(
     val owed = openLoans.filter { directionOf[it.borrowerId] == "BORROWED" }.sumOf { it.outstandingMinor }
 
     val activePledges = input.pledges.filterNot { decodeAssetFields(it.fieldsJson)["status"] == "RELEASED" }
-    val pledgeOwed = activePledges.sumOf { calcPledge(it, itemRows).principal }
+    val pledgeOwed = activePledges.sumOf { calcPledge(it, itemRows, input.pledgePayments).principal }
     val pledgedItemIds = activePledges.map { it.itemId }.toSet()
 
     fun module(key: String, label: String, group: String, value: Long) =

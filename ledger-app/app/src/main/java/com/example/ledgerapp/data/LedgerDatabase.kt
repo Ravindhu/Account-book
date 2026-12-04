@@ -615,6 +615,9 @@ abstract class PledgeDao {
 abstract class PledgePaymentDao {
     @Insert
     abstract suspend fun insert(payment: PledgePaymentEntity)
+
+    @Query("SELECT * FROM pledge_payments ORDER BY date")
+    abstract suspend fun getAll(): List<PledgePaymentEntity>
 }
 
 val MIGRATION_4_5 = object : Migration(4, 5) {

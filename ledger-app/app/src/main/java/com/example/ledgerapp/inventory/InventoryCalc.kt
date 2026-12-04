@@ -5,6 +5,7 @@ import com.example.ledgerapp.assets.decodeAssetFields
 import com.example.ledgerapp.assets.parseRupees
 import com.example.ledgerapp.data.InventoryEntity
 import com.example.ledgerapp.data.PledgeEntity
+import com.example.ledgerapp.data.PledgePaymentEntity
 import com.example.ledgerapp.ui.FieldKind
 import com.example.ledgerapp.ui.FormField
 import java.time.LocalDate
@@ -97,10 +98,19 @@ data class PledgeRow(
     val ltv: Double?,
 )
 
-fun calcPledge(entity: PledgeEntity, items: List<InventoryRow>): PledgeRow {
+/**
+ * The pledge with its outstanding principal: the loan less the principal parts of its payments.
+ * Interest and penalty parts do not reduce the loan.
+ */
+fun calcPledge(
+    entity: PledgeEntity,
+    items: List<InventoryRow>,
+    payments: List<PledgePaymentEntity> = emptyList(),
+): PledgeRow {
     val v = decodeAssetFields(entity.fieldsJson)
     val item = items.firstOrNull { it.id == entity.itemId }
-    val principal = parseRupees(v["loan"])
+    val repaid = payments.filter { it.pledgeId == entity.id }.sumOf { it.principalPartMinor }
+    val principal = (parseRupees(v["loan"]) - repaid).coerceAtLeast(0L)
     val ltv = item?.value?.takeIf { it > 0 }?.let { principal * 100.0 / it }
     return PledgeRow(
         id = entity.id,
