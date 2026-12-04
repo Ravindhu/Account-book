@@ -98,7 +98,8 @@ val EXPENSE_CATEGORIES: Map<String, List<FormField>> = linkedMapOf(
         text("What was it for"), amount("Amount (₹)"), date("Date"),
     ),
     "Investments" to listOf(
-        text("Instrument", "e.g. Stock A"), amount("Amount (₹)"), date("Date"),
+        text("Instrument", "e.g. Stock A"), choice("Trade kind", "Delivery", "Intraday", "F&O"),
+        text("Quantity", "e.g. 10"), amount("Price per unit (₹)"), amount("Charges (₹)"), date("Date"),
     ),
 )
 
@@ -118,7 +119,8 @@ val INCOME_CATEGORIES: Map<String, List<FormField>> = linkedMapOf(
         amount("Rent received (₹)"), amount("Maintenance deducted (₹)"), date("Date received"),
     ),
     "Investment sale" to listOf(
-        text("Instrument", "e.g. Stock A"), amount("Amount (₹)"), date("Date"),
+        text("Instrument", "e.g. Stock A"), choice("Trade kind", "Delivery", "Intraday", "F&O"),
+        text("Quantity", "e.g. 10"), amount("Price per unit (₹)"), amount("Charges (₹)"), date("Date"),
     ),
     "Other income" to listOf(
         choice("Type", "Bonus", "Refund", "Dividend", "Cashback", "Gift received", "Other"),

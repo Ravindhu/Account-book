@@ -154,6 +154,7 @@ import com.example.ledgerapp.ui.toInrMinor
 import androidx.compose.material3.FilterChip
 import com.example.ledgerapp.ui.AppShell
 import com.example.ledgerapp.ui.CATEGORY_REF_PREFIX
+import com.example.ledgerapp.ui.mainCategoryOf
 import com.example.ledgerapp.ui.AppSettings
 import com.example.ledgerapp.ui.NetWorthToggle
 import com.example.ledgerapp.ui.LedgerTheme
@@ -1825,7 +1826,103 @@ class MainActivity : FragmentActivity() {
      * With [editingId] set, the entry with that id is replaced: its photos that were removed in the form
      * are deleted, and the new photos are attached.
      */
+    /**
+     * Investments and Investment sale entries from the + button write the same trade as the Trades form,
+     * with the cash entry on the chosen account. Fields: instrument, trade kind, quantity, price, charges, date.
+     */
+    private fun saveInvestmentEntry(editingId: String?, mainCategory: String, save: EntrySave) {
+        if (editingId != null) {
+            Toast.makeText(this, "Investment entries cannot be edited here. Delete it and enter it again.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val account = accounts.firstOrNull { it.account.id == save.accountId }
+        if (account == null || account.account.currency != "INR") {
+            Toast.makeText(this, "Choose an INR cash account.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val values = runCatching {
+            val array = JSONObject(save.fieldsJson).getJSONArray("values")
+            List(array.length()) { array.optString(it, "").trim() }
+        }.getOrDefault(emptyList())
+        val symbol = values.getOrElse(0) { "" }
+        val tradeKind = values.getOrElse(1) { "" }
+        val quantity = values.getOrElse(2) { "" }.toDoubleOrNull() ?: 0.0
+        val priceMinor = parseRupees(values.getOrElse(3) { "" })
+        val chargesMinor = parseRupees(values.getOrElse(4) { "" })
+        if (symbol.isEmpty() || tradeKind.isEmpty() || quantity <= 0.0 || priceMinor <= 0L) {
+            Toast.makeText(this, "Enter the instrument, trade kind, quantity and price.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val isSell = mainCategory == "Investment sale"
+        val gross = Math.round(quantity * priceMinor)
+        val cashMinor = if (isSell) gross - chargesMinor else gross + chargesMinor
+        if (cashMinor <= 0L) {
+            Toast.makeText(this, "The trade value must be positive.", Toast.LENGTH_LONG).show()
+            return
+        }
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val date = save.date.toString()
+                    database.tradeDao().insert(
+                        TradeEntity(
+                            id = UUID.randomUUID().toString(),
+                            symbol = symbol,
+                            side = if (isSell) "SELL" else "BUY",
+                            kind = tradeKind,
+                            quantity = quantity,
+                            priceMinor = priceMinor,
+                            chargesMinor = chargesMinor,
+                            tradeDate = date,
+                            createdAt = System.currentTimeMillis(),
+                        ),
+                    )
+                    val transactionId = UUID.randomUUID().toString()
+                    database.accountDao().addIncomeOrExpense(
+                        transaction = LedgerTransactionEntity(
+                            id = transactionId,
+                            date = date,
+                            description = "${if (isSell) "Sell" else "Buy"} $quantity x $symbol",
+                            kind = if (isSell) "INCOME" else "EXPENSE",
+                            createdAt = System.currentTimeMillis(),
+                            fxRate = null,
+                            fieldsJson = save.fieldsJson,
+                        ),
+                        postings = listOf(
+                            PostingEntity(
+                                id = UUID.randomUUID().toString(),
+                                transactionId = transactionId,
+                                accountRef = "ACCOUNT:${account.account.id}",
+                                side = if (isSell) "DEBIT" else "CREDIT",
+                                amountMinor = cashMinor,
+                                currency = "INR",
+                            ),
+                            PostingEntity(
+                                id = UUID.randomUUID().toString(),
+                                transactionId = transactionId,
+                                accountRef = CATEGORY_REF_PREFIX + save.storedCategory,
+                                side = if (isSell) "CREDIT" else "DEBIT",
+                                amountMinor = cashMinor,
+                                currency = "INR",
+                            ),
+                        ),
+                    )
+                }
+                loadAccounts()
+                Toast.makeText(this@MainActivity, "Trade saved.", Toast.LENGTH_SHORT).show()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not save investment entry", error)
+                Toast.makeText(this@MainActivity, "The trade could not be saved.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     private fun saveCategoryEntry(editingId: String?, kind: String, save: EntrySave) {
+        val mainCategory = mainCategoryOf(save.storedCategory)
+        if (mainCategory == "Investments" || mainCategory == "Investment sale") {
+            saveInvestmentEntry(editingId, mainCategory, save)
+            return
+        }
         lifecycleScope.launch {
             val transactionId = editingId ?: UUID.randomUUID().toString()
             val importedFiles = mutableListOf<String>()
