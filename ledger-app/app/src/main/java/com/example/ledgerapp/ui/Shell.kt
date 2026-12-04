@@ -57,6 +57,7 @@ import com.example.ledgerapp.borrowers.borrowerRows
 import com.example.ledgerapp.borrowers.repaymentOutstanding
 import com.example.ledgerapp.data.InventoryEntity
 import com.example.ledgerapp.data.PledgeEntity
+import com.example.ledgerapp.data.PledgePaymentEntity
 import com.example.ledgerapp.inventory.InventoryKind
 import com.example.ledgerapp.data.EntryAttachmentEntity
 import com.example.ledgerapp.data.ChitInstalmentEntity
@@ -173,6 +174,7 @@ fun AppShell(
     onSaveAsset: (AssetType, String, Map<String, String>) -> Unit,
     inventory: List<InventoryEntity>,
     pledges: List<PledgeEntity>,
+    pledgePayments: List<PledgePaymentEntity>,
     borrowers: List<BorrowerEntity>,
     loans: List<LoanEntity>,
     onSaveBorrower: (Map<String, String>) -> Unit,
@@ -407,19 +409,19 @@ fun AppShell(
                     if (item == null) {
                         ComingScreen("Item", "This item is no longer available.", onBack = { route = Route.Inventory })
                     } else {
-                        InventoryDetailScreen(item = item, pledges = pledges, onBack = { route = Route.Inventory })
+                        InventoryDetailScreen(item = item, pledges = pledges, pledgePayments = pledgePayments, onBack = { route = Route.Inventory })
                     }
                 }
                 Route.Pledges -> PledgesScreen(
                     items = inventory,
                     pledges = pledges,
+                    pledgePayments = pledgePayments,
                     onNew = { route = Route.PledgeNew },
                     onRelease = { pledge -> route = Route.PledgeRelease(pledge) },
                     onBack = { route = Route.Tabs },
                 )
                 Route.PledgeNew -> PledgeFormScreen(
                     items = inventory.filter { item -> pledges.none { it.itemId == item.id } },
-                    borrowers = borrowers.filter { it.status == "ACTIVE" },
                     onBack = { route = Route.Pledges },
                     onSave = { lender, values ->
                         onSavePledge(lender, values)

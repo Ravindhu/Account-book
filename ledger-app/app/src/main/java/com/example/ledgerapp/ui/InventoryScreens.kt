@@ -30,9 +30,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.ledgerapp.data.BorrowerEntity
 import com.example.ledgerapp.data.InventoryEntity
 import com.example.ledgerapp.data.PledgeEntity
+import com.example.ledgerapp.data.PledgePaymentEntity
 import com.example.ledgerapp.assets.decodeAssetFields
 import com.example.ledgerapp.inventory.InventoryKind
 import com.example.ledgerapp.inventory.calcInventory
@@ -141,7 +141,12 @@ fun InventoryFormScreen(
 }
 
 @Composable
-fun InventoryDetailScreen(item: InventoryEntity, pledges: List<PledgeEntity>, onBack: () -> Unit) {
+fun InventoryDetailScreen(
+    item: InventoryEntity,
+    pledges: List<PledgeEntity>,
+    pledgePayments: List<PledgePaymentEntity>,
+    onBack: () -> Unit,
+) {
     val row = calcInventory(item)
     val itemPledges = pledges.filter { it.itemId == item.id }
     val change = row.value?.let { it - row.cost }
@@ -181,7 +186,7 @@ fun InventoryDetailScreen(item: InventoryEntity, pledges: List<PledgeEntity>, on
             AppCard {
                 Text("Pledged", fontWeight = FontWeight.SemiBold)
                 itemPledges.forEach { pledge ->
-                    val p = calcPledge(pledge, listOf(row))
+                    val p = calcPledge(pledge, listOf(row), pledgePayments)
                     Row(horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(p.lender)
                         Text(formatInr(p.principal))
@@ -196,13 +201,14 @@ fun InventoryDetailScreen(item: InventoryEntity, pledges: List<PledgeEntity>, on
 fun PledgesScreen(
     items: List<InventoryEntity>,
     pledges: List<PledgeEntity>,
+    pledgePayments: List<PledgePaymentEntity>,
     onNew: () -> Unit,
     onRelease: (PledgeEntity) -> Unit,
     onBack: () -> Unit,
 ) {
     val today = remember { LocalDate.now() }
     val itemRows = items.map { calcInventory(it, today) }
-    val rows = pledges.map { it to calcPledge(it, itemRows) }
+    val rows = pledges.map { it to calcPledge(it, itemRows, pledgePayments) }
     val active = pledges.filterNot { isReleased(it) }
     val loanTotal = rows.filterNot { isReleased(it.first) }.sumOf { it.second.principal }
     val pledgedValue = itemRows.filter { r -> active.any { it.itemId == r.id } }.sumOf { it.value ?: 0L }
@@ -223,6 +229,7 @@ fun PledgesScreen(
         }
         rows.forEach { (pledge, p) ->
             val released = isReleased(pledge)
+            val payments = pledgePayments.filter { it.pledgeId == pledge.id }
             AppCard {
                 Row(horizontalArrangement = Arrangement.SpaceBetween) {
                     Column(modifier = Modifier.weight(1f)) {
@@ -230,6 +237,13 @@ fun PledgesScreen(
                         MutedText(p.itemName)
                     }
                     Text(formatInr(p.principal), fontWeight = FontWeight.SemiBold)
+                }
+                MutedText("Original loan ${formatInr(parseRupees(decodeAssetFields(pledge.fieldsJson)["loan"]))}")
+                payments.forEach { pay ->
+                    MutedText(
+                        "Paid ${pay.date}: principal ${formatInr(pay.principalPartMinor)}, " +
+                            "interest ${formatInr(pay.interestPartMinor)}, penalty ${formatInr(pay.penaltyPartMinor)}",
+                    )
                 }
                 if (released) {
                     MutedText("Released ${releaseDate(pledge).ifBlank { "date not set" }}")
@@ -257,7 +271,6 @@ fun PledgesScreen(
 @Composable
 fun PledgeFormScreen(
     items: List<InventoryEntity>,
-    borrowers: List<BorrowerEntity>,
     onBack: () -> Unit,
     onSave: (lender: String, values: Map<String, String>) -> Unit,
 ) {
@@ -293,22 +306,10 @@ fun PledgeFormScreen(
                 }
             }
             Spacer(Modifier.height(10.dp))
-            Text("Lender", fontWeight = FontWeight.SemiBold)
-            if (borrowers.isEmpty()) {
-                MutedText("Add a person under Borrowers and loans to pick a lender.")
-            } else {
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    borrowers.forEach { borrower ->
-                        FilterChip(
-                            selected = values["lender"] == borrower.name,
-                            onClick = { values["lender"] = borrower.name; error = null },
-                            label = { Text(borrower.name) },
-                        )
-                    }
-                }
+            Spacer(Modifier.height(10.dp))
+            AssetFieldInput(FormField(FieldKind.TEXT, "Lender name", "e.g. a bank or finance company"), values["lender"].orEmpty()) {
+                values["lender"] = it
+                error = null
             }
             Spacer(Modifier.height(10.dp))
             AssetFieldInput(FormField(FieldKind.AMOUNT, "Loan amount (₹)"), values["loan"].orEmpty()) {

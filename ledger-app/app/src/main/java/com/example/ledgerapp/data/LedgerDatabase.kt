@@ -115,6 +115,18 @@ data class PledgeEntity(
     val createdAt: Long,
 )
 
+@Entity(tableName = "pledge_payments")
+data class PledgePaymentEntity(
+    @PrimaryKey val id: String,
+    val pledgeId: String,
+    val date: String,
+    val amountMinor: Long,
+    val interestPartMinor: Long,
+    val principalPartMinor: Long,
+    val penaltyPartMinor: Long,
+    val ledgerTransactionId: String,
+)
+
 @Entity(tableName = "borrowers")
 data class BorrowerEntity(
     @PrimaryKey val id: String,
@@ -599,6 +611,15 @@ abstract class PledgeDao {
     abstract suspend fun updateFields(id: String, json: String)
 }
 
+@Dao
+abstract class PledgePaymentDao {
+    @Insert
+    abstract suspend fun insert(payment: PledgePaymentEntity)
+
+    @Query("SELECT * FROM pledge_payments ORDER BY date")
+    abstract suspend fun getAll(): List<PledgePaymentEntity>
+}
+
 val MIGRATION_4_5 = object : Migration(4, 5) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL(
@@ -883,6 +904,17 @@ fun seedDefaultSubCategories(db: SupportSQLiteDatabase) {
     }
 }
 
+val MIGRATION_15_16 = object : Migration(15, 16) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `pledge_payments` (`id` TEXT NOT NULL, `pledgeId` TEXT NOT NULL, " +
+                "`date` TEXT NOT NULL, `amountMinor` INTEGER NOT NULL, `interestPartMinor` INTEGER NOT NULL, " +
+                "`principalPartMinor` INTEGER NOT NULL, `penaltyPartMinor` INTEGER NOT NULL, " +
+                "`ledgerTransactionId` TEXT NOT NULL, PRIMARY KEY(`id`))",
+        )
+    }
+}
+
 val MIGRATION_14_15 = object : Migration(14, 15) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL("ALTER TABLE `accounts` ADD COLUMN `includeInNetWorth` INTEGER NOT NULL DEFAULT 1")
@@ -975,8 +1007,9 @@ abstract class CustomCategoryDao {
         BusinessEntity::class,
         InstallmentEntity::class,
         SubCategoryEntity::class,
+        PledgePaymentEntity::class,
     ],
-    version = 15,
+    version = 16,
     exportSchema = false,
 )
 abstract class LedgerDatabase : RoomDatabase() {
@@ -987,6 +1020,8 @@ abstract class LedgerDatabase : RoomDatabase() {
     abstract fun inventoryDao(): InventoryDao
 
     abstract fun pledgeDao(): PledgeDao
+
+    abstract fun pledgePaymentDao(): PledgePaymentDao
 
     abstract fun borrowerDao(): BorrowerDao
 
@@ -1028,7 +1063,7 @@ abstract class LedgerDatabase : RoomDatabase() {
                         seedDefaultSubCategories(db)
                     }
                 })
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16)
                 .build()
         }
     }

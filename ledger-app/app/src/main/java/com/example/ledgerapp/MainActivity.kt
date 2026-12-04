@@ -110,6 +110,7 @@ import com.example.ledgerapp.data.EntryPhotos
 import com.example.ledgerapp.data.AssetEntity
 import com.example.ledgerapp.data.InventoryEntity
 import com.example.ledgerapp.data.PledgeEntity
+import com.example.ledgerapp.data.PledgePaymentEntity
 import com.example.ledgerapp.data.BorrowerEntity
 import com.example.ledgerapp.data.LoanEntity
 import com.example.ledgerapp.data.ChitEntity
@@ -154,6 +155,8 @@ import com.example.ledgerapp.ui.toInrMinor
 import androidx.compose.material3.FilterChip
 import com.example.ledgerapp.ui.AppShell
 import com.example.ledgerapp.ui.CATEGORY_REF_PREFIX
+import com.example.ledgerapp.ui.isReleased
+import com.example.ledgerapp.ui.mainCategoryOf
 import com.example.ledgerapp.ui.AppSettings
 import com.example.ledgerapp.ui.NetWorthToggle
 import com.example.ledgerapp.ui.LedgerTheme
@@ -169,6 +172,7 @@ class MainActivity : FragmentActivity() {
     private val assets = mutableStateListOf<AssetEntity>()
     private val inventory = mutableStateListOf<InventoryEntity>()
     private val pledges = mutableStateListOf<PledgeEntity>()
+    private val pledgePayments = mutableStateListOf<PledgePaymentEntity>()
     private val borrowers = mutableStateListOf<BorrowerEntity>()
     private val loans = mutableStateListOf<LoanEntity>()
     private val chits = mutableStateListOf<ChitEntity>()
@@ -282,6 +286,7 @@ class MainActivity : FragmentActivity() {
                     onSaveAsset = ::saveAsset,
                     inventory = inventory,
                     pledges = pledges,
+                    pledgePayments = pledgePayments,
                     borrowers = borrowers,
                     loans = loans,
                     onSaveBorrower = ::saveBorrower,
@@ -1738,6 +1743,9 @@ class MainActivity : FragmentActivity() {
             assets.addAll(loadedAssets)
             val loadedInventory = withContext(Dispatchers.IO) { database.inventoryDao().getAll() }
             val loadedPledges = withContext(Dispatchers.IO) { database.pledgeDao().getAll() }
+            val loadedPledgePayments = withContext(Dispatchers.IO) { database.pledgePaymentDao().getAll() }
+            pledgePayments.clear()
+            pledgePayments.addAll(loadedPledgePayments)
             inventory.clear()
             inventory.addAll(loadedInventory)
             pledges.clear()
@@ -1799,6 +1807,7 @@ class MainActivity : FragmentActivity() {
                 assets = loadedAssets,
                 inventory = loadedInventory,
                 pledges = loadedPledges,
+                pledgePayments = loadedPledgePayments,
                 borrowers = loadedBorrowers,
                 loans = loadedLoans,
                 pf = loadedPf,
@@ -1825,7 +1834,198 @@ class MainActivity : FragmentActivity() {
      * With [editingId] set, the entry with that id is replaced: its photos that were removed in the form
      * are deleted, and the new photos are attached.
      */
+    /**
+     * Investments and Investment sale entries from the + button write the same trade as the Trades form,
+     * with the cash entry on the chosen account. Fields: instrument, trade kind, quantity, price, charges, date.
+     */
+    private fun saveInvestmentEntry(editingId: String?, mainCategory: String, save: EntrySave) {
+        if (editingId != null) {
+            Toast.makeText(this, "Investment entries cannot be edited here. Delete it and enter it again.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val account = accounts.firstOrNull { it.account.id == save.accountId }
+        if (account == null || account.account.currency != "INR") {
+            Toast.makeText(this, "Choose an INR cash account.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val values = runCatching {
+            val array = JSONObject(save.fieldsJson).getJSONArray("values")
+            List(array.length()) { array.optString(it, "").trim() }
+        }.getOrDefault(emptyList())
+        val symbol = values.getOrElse(0) { "" }
+        val tradeKind = values.getOrElse(1) { "" }
+        val quantity = values.getOrElse(2) { "" }.toDoubleOrNull() ?: 0.0
+        val priceMinor = parseRupees(values.getOrElse(3) { "" })
+        val chargesMinor = parseRupees(values.getOrElse(4) { "" })
+        if (symbol.isEmpty() || tradeKind.isEmpty() || quantity <= 0.0 || priceMinor <= 0L) {
+            Toast.makeText(this, "Enter the instrument, trade kind, quantity and price.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val isSell = mainCategory == "Investment sale"
+        val gross = Math.round(quantity * priceMinor)
+        val cashMinor = if (isSell) gross - chargesMinor else gross + chargesMinor
+        if (cashMinor <= 0L) {
+            Toast.makeText(this, "The trade value must be positive.", Toast.LENGTH_LONG).show()
+            return
+        }
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val date = save.date.toString()
+                    database.tradeDao().insert(
+                        TradeEntity(
+                            id = UUID.randomUUID().toString(),
+                            symbol = symbol,
+                            side = if (isSell) "SELL" else "BUY",
+                            kind = tradeKind,
+                            quantity = quantity,
+                            priceMinor = priceMinor,
+                            chargesMinor = chargesMinor,
+                            tradeDate = date,
+                            createdAt = System.currentTimeMillis(),
+                        ),
+                    )
+                    val transactionId = UUID.randomUUID().toString()
+                    database.accountDao().addIncomeOrExpense(
+                        transaction = LedgerTransactionEntity(
+                            id = transactionId,
+                            date = date,
+                            description = "${if (isSell) "Sell" else "Buy"} $quantity x $symbol",
+                            kind = if (isSell) "INCOME" else "EXPENSE",
+                            createdAt = System.currentTimeMillis(),
+                            fxRate = null,
+                            fieldsJson = save.fieldsJson,
+                        ),
+                        postings = listOf(
+                            PostingEntity(
+                                id = UUID.randomUUID().toString(),
+                                transactionId = transactionId,
+                                accountRef = "ACCOUNT:${account.account.id}",
+                                side = if (isSell) "DEBIT" else "CREDIT",
+                                amountMinor = cashMinor,
+                                currency = "INR",
+                            ),
+                            PostingEntity(
+                                id = UUID.randomUUID().toString(),
+                                transactionId = transactionId,
+                                accountRef = CATEGORY_REF_PREFIX + save.storedCategory,
+                                side = if (isSell) "CREDIT" else "DEBIT",
+                                amountMinor = cashMinor,
+                                currency = "INR",
+                            ),
+                        ),
+                    )
+                }
+                loadAccounts()
+                Toast.makeText(this@MainActivity, "Trade saved.", Toast.LENGTH_SHORT).show()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not save investment entry", error)
+                Toast.makeText(this@MainActivity, "The trade could not be saved.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /**
+     * Pledge payment entries from the + button: the lender name must match exactly one active pledge.
+     * The amount paid is split into interest, principal and penalty (the rest), as the Pledges screen expects.
+     */
+    private fun savePledgePayment(editingId: String?, save: EntrySave) {
+        if (editingId != null) {
+            Toast.makeText(this, "Pledge payments cannot be edited here. Delete it and enter it again.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val account = accounts.firstOrNull { it.account.id == save.accountId }
+        if (account == null || account.account.currency != "INR") {
+            Toast.makeText(this, "Choose an INR cash account.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val values = runCatching {
+            val array = JSONObject(save.fieldsJson).getJSONArray("values")
+            List(array.length()) { array.optString(it, "").trim() }
+        }.getOrDefault(emptyList())
+        val lender = values.getOrElse(0) { "" }
+        val amountMinor = parseRupees(save.amountText)
+        val interestMinor = parseRupees(values.getOrElse(2) { "" })
+        val principalMinor = parseRupees(values.getOrElse(3) { "" })
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val matches = database.pledgeDao().getAll()
+                        .filter { !isReleased(it) && it.lender.trim().equals(lender, ignoreCase = true) }
+                    if (matches.size != 1) {
+                        throw IllegalArgumentException(
+                            if (matches.isEmpty()) "No active pledge with lender \"$lender\"."
+                            else "More than one active pledge has that lender name.",
+                        )
+                    }
+                    val penaltyMinor = amountMinor - interestMinor - principalMinor
+                    if (interestMinor < 0L || principalMinor < 0L || penaltyMinor < 0L) {
+                        throw IllegalArgumentException("Interest and principal cannot add up to more than the amount paid.")
+                    }
+                    val transactionId = UUID.randomUUID().toString()
+                    database.accountDao().addIncomeOrExpense(
+                        transaction = LedgerTransactionEntity(
+                            id = transactionId,
+                            date = save.date.toString(),
+                            description = save.description.trim(),
+                            kind = "EXPENSE",
+                            createdAt = System.currentTimeMillis(),
+                            fxRate = null,
+                            fieldsJson = save.fieldsJson,
+                        ),
+                        postings = listOf(
+                            PostingEntity(
+                                id = UUID.randomUUID().toString(),
+                                transactionId = transactionId,
+                                accountRef = "ACCOUNT:${save.accountId}",
+                                side = "CREDIT",
+                                amountMinor = amountMinor,
+                                currency = "INR",
+                            ),
+                            PostingEntity(
+                                id = UUID.randomUUID().toString(),
+                                transactionId = transactionId,
+                                accountRef = CATEGORY_REF_PREFIX + save.storedCategory,
+                                side = "DEBIT",
+                                amountMinor = amountMinor,
+                                currency = "INR",
+                            ),
+                        ),
+                    )
+                    database.pledgePaymentDao().insert(
+                        PledgePaymentEntity(
+                            id = UUID.randomUUID().toString(),
+                            pledgeId = matches.single().id,
+                            date = save.date.toString(),
+                            amountMinor = amountMinor,
+                            interestPartMinor = interestMinor,
+                            principalPartMinor = principalMinor,
+                            penaltyPartMinor = penaltyMinor,
+                            ledgerTransactionId = transactionId,
+                        ),
+                    )
+                }
+                loadAccounts()
+                Toast.makeText(this@MainActivity, "Pledge payment saved.", Toast.LENGTH_SHORT).show()
+            } catch (error: IllegalArgumentException) {
+                Toast.makeText(this@MainActivity, error.message ?: "The pledge payment is invalid.", Toast.LENGTH_LONG).show()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not save pledge payment", error)
+                Toast.makeText(this@MainActivity, "The pledge payment could not be saved.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     private fun saveCategoryEntry(editingId: String?, kind: String, save: EntrySave) {
+        val mainCategory = mainCategoryOf(save.storedCategory)
+        if (mainCategory == "Investments" || mainCategory == "Investment sale") {
+            saveInvestmentEntry(editingId, mainCategory, save)
+            return
+        }
+        if (mainCategory == "Pledge payment") {
+            savePledgePayment(editingId, save)
+            return
+        }
         lifecycleScope.launch {
             val transactionId = editingId ?: UUID.randomUUID().toString()
             val importedFiles = mutableListOf<String>()
@@ -1879,6 +2079,55 @@ class MainActivity : FragmentActivity() {
                         removeAttachmentIds = removedPhotos.map { it.id },
                         attachments = newAttachments,
                     )
+                    // + shortcuts that are bills or fee payments also record what the Obligations and
+                    // Installments forms record, so the entry shows there as paid. Only for new entries.
+                    if (editingId == null) {
+                        val main = mainCategoryOf(save.storedCategory)
+                        if (main in OBLIGATION_SHORTCUT_CATEGORIES) {
+                            val obligationId = UUID.randomUUID().toString()
+                            database.obligationDao().upsert(
+                                ObligationEntity(
+                                    id = obligationId,
+                                    title = save.description.trim(),
+                                    category = main,
+                                    amountMinor = amount.minor,
+                                    cadence = Cadence.ONCE.name,
+                                    dueDate = save.date.toString(),
+                                    accountId = save.accountId,
+                                    createdAt = System.currentTimeMillis(),
+                                ),
+                            )
+                            database.obligationDao().insertEvent(
+                                ObligationEventEntity(
+                                    id = UUID.randomUUID().toString(),
+                                    obligationId = obligationId,
+                                    kind = "PAID",
+                                    eventDate = save.date.toString(),
+                                    reason = null,
+                                    createdAt = System.currentTimeMillis(),
+                                ),
+                            )
+                        }
+                        if (main == "Education") {
+                            val values = runCatching {
+                                val array = JSONObject(save.fieldsJson).getJSONArray("values")
+                                List(array.length()) { array.optString(it, "").trim() }
+                            }.getOrDefault(emptyList())
+                            database.installmentDao().insert(
+                                InstallmentEntity(
+                                    id = UUID.randomUUID().toString(),
+                                    name = values.getOrElse(2) { "" }.ifBlank { save.description.trim() },
+                                    category = main,
+                                    accountId = save.accountId,
+                                    installmentMinor = amount.minor,
+                                    totalCount = 1,
+                                    paidCount = 1,
+                                    startDate = save.date.toString(),
+                                    createdAt = System.currentTimeMillis(),
+                                ),
+                            )
+                        }
+                    }
                     // The database change has committed, so the removed photo files can go.
                     removedPhotos.forEach { EntryPhotos.delete(this@MainActivity, transactionId, it.fileName) }
                 }
@@ -1911,6 +2160,7 @@ class MainActivity : FragmentActivity() {
         const val KEY_THEME_MODE = "theme_mode"
         const val KEY_AUTO_LOCK_MINUTES = "auto_lock_minutes"
         const val KEY_BLOCK_CAPTURE = "block_capture"
+        val OBLIGATION_SHORTCUT_CATEGORIES = setOf("Rent", "Utilities", "Insurance", "Society maintenance", "Property tax")
     }
 }
 
@@ -1945,6 +2195,7 @@ private fun AccountBookScreen(
     onSaveAsset: (AssetType, String, Map<String, String>) -> Unit,
     inventory: List<InventoryEntity>,
     pledges: List<PledgeEntity>,
+    pledgePayments: List<PledgePaymentEntity>,
     onSaveInventory: (InventoryKind, String, Map<String, String>) -> Unit,
     onSavePledge: (String, Map<String, String>) -> Unit,
     borrowers: List<BorrowerEntity>,
@@ -2025,6 +2276,7 @@ private fun AccountBookScreen(
             onSaveAsset = onSaveAsset,
             inventory = inventory,
             pledges = pledges,
+            pledgePayments = pledgePayments,
             onSaveInventory = onSaveInventory,
             onSavePledge = onSavePledge,
             borrowers = borrowers,
