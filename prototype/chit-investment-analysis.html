@@ -159,7 +159,7 @@ tr.best td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
               <th class="left">Auction month</th>
               <th>Months for bid</th>
               <th>Discount (₹)</th>
-              <th>Instalment override (₹, optional)<div class="note">Type the instalment you pay each period for this stage. Leave it blank to use net received ÷ instalments. Net received does not change with this value; it changes with the discount.</div></th>
+              <th>Instalment override (₹, optional)</th>
               <th class="left">Finish</th>
             </tr>
           </thead>
@@ -220,6 +220,7 @@ tr.best td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
       <h2>Assumptions</h2>
       <ul>
         <li>Net received = chit value minus the stage discount and the organiser commission (a percentage of chit value). No tax or late charges.</li>
+        <li>Instalment override: type the amount you pay each period for a stage, if it differs from net received ÷ instalments. Leave it blank to use net received ÷ instalments. Changing the override does not change net received; only the discount does.</li>
         <li>Instalments fall due every <span id="a-interval"></span> months, starting with stage 1. The payout arrives at the stage's period.</li>
         <li>Flat model: the winner pays the instalment of their own stage every period. Period model: every period's instalment is paid.</li>
         <li>MIRR uses the dates of each instalment and the auction payout, with the borrowing and reinvestment rates above. Total gain = net received − total paid.</li>
