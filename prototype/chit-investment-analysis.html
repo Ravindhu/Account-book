@@ -223,7 +223,8 @@ tr.best td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
         <li>Instalments fall due every <span id="a-interval"></span> months, starting with stage 1. The payout arrives at the stage's period.</li>
         <li>Flat model: the winner pays the instalment of their own stage every period. Period model: every period's instalment is paid.</li>
         <li>MIRR uses the dates of each instalment and the auction payout, with the borrowing and reinvestment rates above. Total gain = net received − total paid.</li>
-        <li>A stage with a negative MIRR is best compared with a loan rate, since the payout arrives early and is repaid later.</li>
+        <li>MIRR (modified internal rate of return) is a yearly return that never has more than one answer. Instalments are discounted at the borrowing rate, the payout is compounded at the reinvestment (FD) rate, and both are taken over the full chit duration. A negative MIRR means the payout arrives early and costs more than it earns.</li>
+        <li>XIRR (internal rate of return) is the yearly rate at which the dated cash flows net to zero. It shows — when more than one rate fits, because the cash flows change direction more than once.</li>
         <li>Timing follows the instalment interval, not the calendar labels in the auction month column.</li>
       </ul>
     </div>
@@ -296,7 +297,8 @@ tr.best td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
         <li>Each stage's net received is lent at the lending rate from the auction month to the end of the lending period.</li>
         <li>Monthly interest is reinvested at the reinvestment return, compounded monthly, and returned with principal at the end of the period.</li>
         <li>Chit instalments are paid from your own pocket as on the Chit tab. No defaults, taxes or collection costs.</li>
-        <li>MIRR uses the borrowing and reinvestment rates set on the Chit tab, over the full chit duration.</li>
+        <li>MIRR (modified internal rate of return) is a yearly return that never has more than one answer. Instalments are discounted at the borrowing rate, the lending maturity is compounded at the reinvestment (FD) rate, and both are taken over the full chit duration. Higher is better. Compare it with the FD rate.</li>
+        <li>XIRR (internal rate of return) is the yearly rate at which the dated cash flows net to zero. It shows — when more than one rate fits, because the cash flows change direction more than once.</li>
         <li>Total gain ignores timing. XIRR and MIRR show the timing effect. XIRR shows — when more than one rate fits the cash flows.</li>
         <li>In the flat model the instalments add up to the net received, so returns are 0%. Use the period model for returns that vary by stage.</li>
       </ul>
@@ -718,7 +720,7 @@ function renderLending() {
     <div class="tile"><div class="k">Best lending strategy (stage ${bestGain ? bestGain.no : '—'})</div><div class="v">${bestGain ? rupee(bestGain.gain) : '—'}</div><div class="s">${bestGain ? 'Gain with lending, ' + esc(bestGain.label) : ''}</div></div>
     <div class="tile"><div class="k">Best XIRR with lending</div><div class="v">${bestX ? pct(bestX.xirr) : '—'}</div><div class="s">${bestX ? esc(bestX.label) : ''}</div></div>
     <div class="tile"><div class="k">Best lending MIRR (stage ${bestM ? bestM.no : '—'})</div><div class="v">${bestM ? pct(bestM.mirr) : '—'}</div><div class="s">${bestM ? esc(bestM.label) : ''}</div></div>
-    <div class="tile"><div class="k">Average extra from lending</div><div class="v">${rupee(avgExtra)}</div><div class="s">Per stage, over chit-only gain</div></div>`;
+    <div class="tile"><div class="k">Average extra from lending</div><div class="v">${rupee(avgExtra)}</div><div class="s">Average interest reinvested per stage. It is the same as total gain with lending minus chit-only total gain.</div></div>`;
 
   $('#lend-body').innerHTML = rows.map(r => {
     const isBest = bestGain && r === bestGain;
