@@ -14,7 +14,7 @@ Single-file calculator for a chit fund auction plan. Open `chit-investment-analy
 - **Total gain** = net received − total paid.
 - **MIRR**: negative flows discounted at the borrowing rate, positive flows compounded at the reinvestment rate, over the chit duration.
 - **XIRR** is shown as "—" when more than one rate fits the cash flows.
-- **Lending**: net received is lent from the auction to the end of the chit. Monthly interest is reinvested at the reinvestment rate. Maturity = net received + reinvested interest.
+- **Lending**: net received is lent for the lending period, then maturity = net received + reinvested interest. The lending period is automatic (chit duration less the months already passed at that auction) unless a number of months is typed for that stage on the Lending tab. A blank field means automatic.
 
 ## Saving values
 - Values are saved to the artifact's database when the page is opened as the published artifact. Only the owner can read or write them.
@@ -25,3 +25,4 @@ Single-file calculator for a chit fund auction plan. Open `chit-investment-analy
 - Months for bid are automatic from the instalment count and interval unless typed. Stage 1 defaults to 35 months, as in the owner's notes.
 - Stage 10's instalment override defaults to ₹1,00,000 in the example.
 - The example figures are the default inputs. "Restore example figures" resets everything to them.
+- The FD (MIRR reinvestment) rate is 7.5%. Saved copies are moved to 7.5% once.
