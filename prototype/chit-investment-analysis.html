@@ -719,8 +719,7 @@ function renderLending() {
     <div class="tile"><div class="k">Lending rate</div><div class="v">${S.lend.rate}% p.a.</div><div class="s">Paid monthly, reinvested at ${S.lend.reinvest}%</div></div>
     <div class="tile"><div class="k">Best lending strategy (stage ${bestGain ? bestGain.no : '—'})</div><div class="v">${bestGain ? rupee(bestGain.gain) : '—'}</div><div class="s">${bestGain ? 'Gain with lending, ' + esc(bestGain.label) : ''}</div></div>
     <div class="tile"><div class="k">Best XIRR with lending</div><div class="v">${bestX ? pct(bestX.xirr) : '—'}</div><div class="s">${bestX ? esc(bestX.label) : ''}</div></div>
-    <div class="tile"><div class="k">Best lending MIRR (stage ${bestM ? bestM.no : '—'})</div><div class="v">${bestM ? pct(bestM.mirr) : '—'}</div><div class="s">${bestM ? esc(bestM.label) : ''}</div></div>
-    <div class="tile"><div class="k">Average extra from lending</div><div class="v">${rupee(avgExtra)}</div><div class="s">Average interest reinvested per stage. It is the same as total gain with lending minus chit-only total gain.</div></div>`;
+    <div class="tile"><div class="k">Best lending MIRR (stage ${bestM ? bestM.no : '—'})</div><div class="v">${bestM ? pct(bestM.mirr) : '—'}</div><div class="s">${bestM ? esc(bestM.label) : ''}</div></div>`;
 
   $('#lend-body').innerHTML = rows.map(r => {
     const isBest = bestGain && r === bestGain;
