@@ -112,6 +112,17 @@ Deviations and gaps (decide before release):
 - Photos are stored unencrypted in app-private storage. The 20 MB import limit from D-010 is not enforced.
 - Not compiled or run. This environment cannot download Gradle or the Android SDK, so the change was checked by reading only.
 
+## Round 5 (chit auction and lending analysis)
+
+Built, compiled in part. The pure calculation compiled with the Kotlin compiler bundled with Gradle and matches the calculator. The Android app was not compiled: Maven and Google's Maven host are not reachable from the build sandbox. Build with JDK 17 and SDK 35 and run `core-calc` tests before trusting it.
+
+- Chit detail now shows the auction analysis: per-stage table (discount, net, instalment, paid, gain, XIRR, MIRR), a lending table, and a summary. Tap a stage to edit its discount (Finish locks it), months for bid, and instalment.
+- Chit form: minimum bid, commission, payment model, MIRR borrowing and reinvestment rates, lending and reinvestment rates.
+- Home shows the best chit stage by MIRR. The chit list shows each chit's best stage.
+- Database version 17, migration 16 to 17: new columns on `chits` and new table `chit_stages`. Backups made before this version do not restore into it.
+- The old what-if table and its returns were removed from the chit screen. Installment records, prize recording and installment amounts are unchanged.
+- Calculation is in `core-calc` (`AuctionCalc.kt`), tests in `core-calc/src/test`. Helpers in `chits/ChitAuction.kt`.
+
 ## Round 4 (edit everywhere, reminders, chits, accounts)
 
 Built, not compiled in the build sandbox. Build with JDK 17 and SDK 35 before trusting it.
