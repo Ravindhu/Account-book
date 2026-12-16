@@ -114,6 +114,9 @@ import com.example.ledgerapp.data.PledgePaymentEntity
 import com.example.ledgerapp.data.BorrowerEntity
 import com.example.ledgerapp.data.LoanEntity
 import com.example.ledgerapp.data.ChitEntity
+import com.example.ledgerapp.data.ChitStageEntity
+import com.example.ledgerapp.chits.paymentModelFromLabel
+import com.example.ledgerapp.ui.StageSave
 import com.example.ledgerapp.data.PfEntity
 import com.example.ledgerapp.data.SymbolPriceEntity
 import com.example.ledgerapp.data.TradeEntity
@@ -177,6 +180,7 @@ class MainActivity : FragmentActivity() {
     private val loans = mutableStateListOf<LoanEntity>()
     private val chits = mutableStateListOf<ChitEntity>()
     private val chitInstalments = mutableStateListOf<ChitInstalmentEntity>()
+    private val chitStages = mutableStateListOf<ChitStageEntity>()
     private val pfAccounts = mutableStateListOf<PfEntity>()
     private val trades = mutableStateListOf<TradeEntity>()
     private val prices = mutableStateListOf<SymbolPriceEntity>()
@@ -296,6 +300,8 @@ class MainActivity : FragmentActivity() {
                     onReopen = { id -> setBorrowerArchived(id, null) },
                     chits = chits,
                     chitInstalments = chitInstalments,
+                    chitStages = chitStages,
+                    onSetChitStage = ::setChitStage,
                     onSaveChit = ::saveChit,
                     onEditChit = ::editChit,
                     onSetChitInstalment = ::setChitInstalment,
@@ -753,7 +759,12 @@ class MainActivity : FragmentActivity() {
                             minBid = values["minBid"]?.toDoubleOrNull() ?: 1.0,
                             commPct = values["commPct"]?.toDoubleOrNull() ?: 0.0,
                             bidPct = null,
-                            assumedBid = values["assumedBid"]?.toDoubleOrNull(),
+                            assumedBid = null,
+                            borrowRatePct = values["borrowRate"]?.toDoubleOrNull() ?: 12.0,
+                            reinvestRatePct = values["reinvestRate"]?.toDoubleOrNull() ?: 6.5,
+                            lendRatePct = values["lendRate"]?.toDoubleOrNull() ?: 18.0,
+                            lendReinvestPct = values["lendReinvest"]?.toDoubleOrNull() ?: 12.0,
+                            paymentModel = paymentModelFromLabel(values["model"]),
                             createdAt = System.currentTimeMillis(),
                             organiser = values["organiser"]?.trim()?.ifBlank { null },
                             startDate = values["startDate"]?.ifBlank { null },
@@ -783,7 +794,11 @@ class MainActivity : FragmentActivity() {
                             total = values["total"]?.toIntOrNull() ?: chit.total,
                             minBid = values["minBid"]?.toDoubleOrNull() ?: chit.minBid,
                             commPct = values["commPct"]?.toDoubleOrNull() ?: chit.commPct,
-                            assumedBid = values["assumedBid"]?.toDoubleOrNull(),
+                            borrowRatePct = values["borrowRate"]?.toDoubleOrNull() ?: chit.borrowRatePct,
+                            reinvestRatePct = values["reinvestRate"]?.toDoubleOrNull() ?: chit.reinvestRatePct,
+                            lendRatePct = values["lendRate"]?.toDoubleOrNull() ?: chit.lendRatePct,
+                            lendReinvestPct = values["lendReinvest"]?.toDoubleOrNull() ?: chit.lendReinvestPct,
+                            paymentModel = paymentModelFromLabel(values["model"]),
                             organiser = values["organiser"]?.trim()?.ifBlank { null },
                             startDate = values["startDate"]?.ifBlank { null },
                         ),
@@ -793,6 +808,30 @@ class MainActivity : FragmentActivity() {
             } catch (error: SQLException) {
                 Log.e(TAG, "Could not update chit", error)
                 Toast.makeText(this@MainActivity, "The chit could not be saved. Check device storage.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** Saves one auction stage: its discount (locked when [StageSave.locked]), months for the bid and instalment. */
+    private fun setChitStage(chitId: String, stageNo: Int, save: StageSave) {
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    database.chitDao().setStage(
+                        ChitStageEntity(
+                            chitId = chitId,
+                            stageNo = stageNo,
+                            discountMinor = save.discountMinor,
+                            monthsForBid = save.monthsForBid,
+                            instalmentOverrideMinor = save.instalmentOverrideMinor,
+                            locked = save.locked,
+                        ),
+                    )
+                }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not save chit stage", error)
+                Toast.makeText(this@MainActivity, "The stage could not be saved.", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -1762,6 +1801,9 @@ class MainActivity : FragmentActivity() {
             val loadedInstalments = withContext(Dispatchers.IO) { database.chitDao().getAllInstalments() }
             chitInstalments.clear()
             chitInstalments.addAll(loadedInstalments)
+            val loadedStages = withContext(Dispatchers.IO) { database.chitDao().getAllStages() }
+            chitStages.clear()
+            chitStages.addAll(loadedStages)
             val loadedPf = withContext(Dispatchers.IO) { database.pfDao().getAll() }
             val loadedTrades = withContext(Dispatchers.IO) { database.tradeDao().getAll() }
             val loadedPrices = withContext(Dispatchers.IO) { database.symbolPriceDao().getAll() }
@@ -2207,6 +2249,8 @@ private fun AccountBookScreen(
     onReopen: (String) -> Unit,
     chits: List<ChitEntity>,
     chitInstalments: List<ChitInstalmentEntity>,
+    chitStages: List<ChitStageEntity>,
+    onSetChitStage: (String, Int, StageSave) -> Unit,
     onEditChit: (String, Map<String, String>) -> Unit,
     onSetChitInstalment: (String, Int, Long?) -> Unit,
     onSaveChit: (Map<String, String>) -> Unit,
@@ -2335,6 +2379,8 @@ private fun AccountBookScreen(
             onSaveCategoryEntry = onSaveCategoryEntry,
             entryAttachments = entryAttachments,
             chitInstalments = chitInstalments,
+            chitStages = chitStages,
+            onSetChitStage = onSetChitStage,
             onEditChit = onEditChit,
             onSetChitInstalment = onSetChitInstalment,
         )

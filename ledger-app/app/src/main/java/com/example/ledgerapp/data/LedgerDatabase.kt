@@ -172,6 +172,30 @@ data class ChitEntity(
     val organiser: String? = null,
     /** Date of the first instalment. Later instalments fall due each period after it. */
     val startDate: String? = null,
+    /** Auction analysis: MIRR finance rate, percent a year. */
+    @ColumnInfo(defaultValue = "12.0") val borrowRatePct: Double = 12.0,
+    /** Auction analysis: MIRR reinvestment rate, percent a year. */
+    @ColumnInfo(defaultValue = "6.5") val reinvestRatePct: Double = 6.5,
+    /** Auction analysis: lending rate on the net received, percent a year. */
+    @ColumnInfo(defaultValue = "18.0") val lendRatePct: Double = 18.0,
+    /** Auction analysis: return on reinvested lending interest, percent a year. */
+    @ColumnInfo(defaultValue = "12.0") val lendReinvestPct: Double = 12.0,
+    /** "flat" or "period" (see AuctionCalc.kt). Null means "period". */
+    val paymentModel: String? = null,
+)
+
+/** One auction stage of a chit. Blank fields use the automatic value. [locked] is set by Finish. */
+@Entity(tableName = "chit_stages", primaryKeys = ["chitId", "stageNo"])
+data class ChitStageEntity(
+    val chitId: String,
+    val stageNo: Int,
+    /** Discount at this auction, in paise. Null means calculated from the minimum bid. */
+    val discountMinor: Long?,
+    /** Months left for the bid. Null means automatic from instalments and interval. */
+    val monthsForBid: Int?,
+    /** Amount paid per period for this stage, in paise. Null means net received ÷ instalments. */
+    val instalmentOverrideMinor: Long?,
+    @ColumnInfo(defaultValue = "0") val locked: Boolean = false,
 )
 
 @Entity(tableName = "pf_accounts")
@@ -694,6 +718,12 @@ abstract class ChitDao {
 
     @Query("DELETE FROM chit_instalments WHERE chitId = :chitId AND installment = :installment")
     abstract suspend fun clearInstalment(chitId: String, installment: Int)
+
+    @Query("SELECT * FROM chit_stages")
+    abstract suspend fun getAllStages(): List<ChitStageEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract suspend fun setStage(row: ChitStageEntity)
 }
 
 val MIGRATION_6_7 = object : Migration(6, 7) {
@@ -904,6 +934,21 @@ fun seedDefaultSubCategories(db: SupportSQLiteDatabase) {
     }
 }
 
+val MIGRATION_16_17 = object : Migration(16, 17) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `chits` ADD COLUMN `borrowRatePct` REAL NOT NULL DEFAULT 12.0")
+        db.execSQL("ALTER TABLE `chits` ADD COLUMN `reinvestRatePct` REAL NOT NULL DEFAULT 6.5")
+        db.execSQL("ALTER TABLE `chits` ADD COLUMN `lendRatePct` REAL NOT NULL DEFAULT 18.0")
+        db.execSQL("ALTER TABLE `chits` ADD COLUMN `lendReinvestPct` REAL NOT NULL DEFAULT 12.0")
+        db.execSQL("ALTER TABLE `chits` ADD COLUMN `paymentModel` TEXT")
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `chit_stages` (`chitId` TEXT NOT NULL, `stageNo` INTEGER NOT NULL, " +
+                "`discountMinor` INTEGER, `monthsForBid` INTEGER, `instalmentOverrideMinor` INTEGER, " +
+                "`locked` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`chitId`, `stageNo`))",
+        )
+    }
+}
+
 val MIGRATION_15_16 = object : Migration(15, 16) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL(
@@ -1004,12 +1049,13 @@ abstract class CustomCategoryDao {
         CustomCategoryEntity::class,
         EntryAttachmentEntity::class,
         ChitInstalmentEntity::class,
+        ChitStageEntity::class,
         BusinessEntity::class,
         InstallmentEntity::class,
         SubCategoryEntity::class,
         PledgePaymentEntity::class,
     ],
-    version = 16,
+    version = 17,
     exportSchema = false,
 )
 abstract class LedgerDatabase : RoomDatabase() {
@@ -1063,7 +1109,7 @@ abstract class LedgerDatabase : RoomDatabase() {
                         seedDefaultSubCategories(db)
                     }
                 })
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17)
                 .build()
         }
     }

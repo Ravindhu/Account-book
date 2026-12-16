@@ -145,6 +145,10 @@ A chit fund is an asset, so it has every asset feature (F5): typed details, valu
 - R15.6 Show chit return as XIRR using installment outflows, payout inflows, and the latest valuation (`CALCULATIONS.md` section 15).
 - R15.7 Reminders for installments due and late installments (F12).
 - R15.8 The net worth value of a chit comes only from a dated valuation the owner enters; it is never estimated automatically.
+- R15.9 Auction analysis per stage: discount from the minimum bid (or typed), net received, instalment, total paid, gain, XIRR and MIRR (`CALCULATIONS.md` section 15.1). Tap a stage to type its discount, press Finish to lock it, and the other stages recalculate. Months for bid and labels follow the instalment schedule unless typed.
+- R15.10 Lending overlay per stage: lend the net received at the chit's lending rate, reinvest the interest, and show maturity, gain with lending, XIRR and MIRR.
+- R15.11 Chit terms: minimum bid, foreman commission, payment model, MIRR borrowing and reinvestment rates, lending rate and reinvestment rate. Edited in "Edit chit details".
+- R15.12 Home shows the best chit stage by MIRR. The chit list shows each chit's best stage.
 - AC: total paid equals the sum of paid installments; remaining equals the sum of unpaid, non-waived installments; schedule ends at the last month; a late or waived installment is excluded from remaining correctly; chit return is "not computable" when there are no inflows and no valuation.
 
 ## F16. Premium entitlements

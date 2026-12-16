@@ -63,6 +63,9 @@ fun HomeContent(
     dueCount: Int = 0,
     onReviewDue: () -> Unit = {},
     onOpenEntry: (EntryRow) -> Unit = {},
+    /** One line about the best chit stage, or null when there are no chits. */
+    chitLine: String? = null,
+    onOpenChits: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val inPeriod = entriesInRange(entries, period.range())
@@ -101,6 +104,17 @@ fun HomeContent(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 MutedText("Liquidity ${formatInr(report?.liquidityMinor ?: 0L)}", modifier = Modifier.weight(1f))
                 TextButton(onClick = onOpenNetWorth) { Text("Full report") }
+            }
+        }
+        if (chitLine != null) {
+            AppCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        MutedText("Chit funds, best auction stage")
+                        Text(chitLine, fontWeight = FontWeight.SemiBold)
+                    }
+                    TextButton(onClick = onOpenChits) { Text("Open") }
+                }
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {

@@ -109,6 +109,25 @@ Terms: chit value `V`, total months `N`, monthly installment `S`, installments p
 
 Test cases: 10 paid installments of `S = 5000` with no prize gives `total_paid = 50000` and `net_outlay = 50000`. Adding a prize of `Z = 300000` at month 5 and a dividend of `D = 6000` at month 6 gives `net_outlay = 44000`, and the XIRR is computed on the dated flows.
 
+### 15.1 Auction and lending analysis (per stage)
+
+Ported from the chit investment analysis calculator. Code: `core-calc/.../AuctionCalc.kt`. Amounts are paise; rates are percent as typed.
+
+Terms: chit value `C` = monthly × instalments, instalments `n`, interval `step` months, duration `D = n × step`, minimum bid `r` (percent a month), commission `c` (percent of `C`), borrowing rate `b` and reinvestment rate `g` for MIRR, lending rate `l` and lending reinvestment rate `q` (percent a year).
+
+- Months for bid at stage `i` (1-based): `m_i = (n − i) × step` unless typed.
+- Discount: `d = floor_1000( r·m·C·(1 − c) / (1 + r·m) )`, with `r = minBid / 100` per month. Rounded down to ₹1,000.
+- Commission `= C × c`. Net received `N_i = C − d_i − commission`.
+- Instalment per period `S_i = N_i / n` unless an override is typed.
+- Payment model: `flat` means every period pays `S_i` (the winner's stage). `period` means period `j` pays `S_j`.
+- Paid `= Σ_j pay_j`. Gain `= N_i − paid`.
+- XIRR on the dated flows (outflows every `step` months from month 0, inflow `N_i` at month `(i−1)×step`). Solved by scanning −50% to +500% and bisecting. Returns "–" when there is more than one root.
+- MIRR over `T = max(D/12, last flow time)` years: negative flows discounted at `b`, positive flows compounded at `g`.
+- Lending: `L_i = D − (i−1)×step` months. Monthly interest `I = N_i × l / 12`. Reinvested interest `FV = I × ((1+q/12)^L − 1) / (q/12)`. Maturity `= N_i + FV`. Lending gain `= maturity − paid`. Stages with `L ≤ 0` have no lending.
+- Lending XIRR and MIRR use the same flows, with the maturity as the final inflow at month `D`.
+
+Check values (default inputs, ₹10,00,000, 10 instalments, every 4 months, 1% a month, period model): discounts ₹2,59,000 down to ₹0 at stage 10; stage 1 maturity ₹12,84,372; stage 1 MIRR 7.45%; stage 1 XIRR 9.81%; stages 4–6 XIRR "–". Verified by `AuctionCalcTest`.
+
 ## 16. Gold and silver market value
 
 - Pure metal grams = `weight_g × fineness / 1000`.

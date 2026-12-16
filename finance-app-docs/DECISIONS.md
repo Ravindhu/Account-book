@@ -274,3 +274,9 @@ Record every assumption or choice made during the build. Format:
 - Custom categories store their fields as JSON. Builder field types map onto the four stored field kinds (amount, date, text, choice). Every custom category needs an amount field.
 - Dark theme follows the phone by default; the user can choose light or dark in Settings.
 - The screenshot block (`FLAG_SECURE`) is on by default, as in the prototype.
+
+## Chit auction analysis (round 5)
+- The chit screen now shows the auction model from the chit investment analysis calculator: a discount per stage from the monthly minimum bid, Finish to lock a stage's discount, and a lending overlay. It replaces the earlier what-if table (prize and winning bid are still recorded).
+- XIRR shows "–" when the cash flows have more than one root. MIRR is shown alongside it. Both are rates, so they are the only Double values in the chit analysis; money stays in paise.
+- Default payment model is `period`. Flat is available per chit.
+- Auction months are the stages still to come, unless typed. Typing a value stops it from following the instalment schedule.

@@ -53,6 +53,11 @@
 - `ChitPayout`: `id`, `assetId`, `monthNo`, `kind` (`PRIZE`, `DIVIDEND`), `amountMinor`, `receivedOn`, `ledgerTransactionId`. A prize is money received; dividends are money returned to the owner.
 - Paying an installment or receiving a payout creates a ledger transaction through the normal ledger rules.
 
+### Chit auction analysis (database version 17)
+- `chits` gained `borrowRatePct` (default 12.0), `reinvestRatePct` (default 6.5), `lendRatePct` (default 18.0), `lendReinvestPct` (default 12.0), and `paymentModel` (`flat` or `period`, null means `period`). Migration 16 to 17 adds them.
+- Table `chit_stages`: `chitId`, `stageNo`, `discountMinor` (nullable), `monthsForBid` (nullable), `instalmentOverrideMinor` (nullable), `locked` (default 0). Primary key `(chitId, stageNo)`. Blank fields use the automatic value. `locked` is set by Finish.
+- Backup and CSV export include every table, so `chit_stages` is included. A backup restores only into the same database version.
+
 ## Business transfers
 
 ### Business

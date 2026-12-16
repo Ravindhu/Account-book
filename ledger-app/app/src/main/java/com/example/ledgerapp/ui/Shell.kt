@@ -61,6 +61,9 @@ import com.example.ledgerapp.data.PledgePaymentEntity
 import com.example.ledgerapp.inventory.InventoryKind
 import com.example.ledgerapp.data.EntryAttachmentEntity
 import com.example.ledgerapp.data.ChitInstalmentEntity
+import com.example.ledgerapp.data.ChitStageEntity
+import com.example.ledgerapp.chits.analyseAuction
+import com.example.ledgerapp.chits.pctText
 import com.example.ledgerapp.reminders.ReminderTarget
 import com.example.ledgerapp.data.EntryRow
 import java.time.LocalDate
@@ -224,8 +227,10 @@ fun AppShell(
     onSavePledge: (String, Map<String, String>) -> Unit,
     entryAttachments: List<EntryAttachmentEntity>,
     chitInstalments: List<ChitInstalmentEntity>,
+    chitStages: List<ChitStageEntity>,
     onEditChit: (String, Map<String, String>) -> Unit,
     onSetChitInstalment: (String, Int, Long?) -> Unit,
+    onSetChitStage: (String, Int, StageSave) -> Unit,
     /** Saves a new entry (editingId null) or replaces the entry with that id. */
     onSaveCategoryEntry: (editingId: String?, kind: String, save: EntrySave) -> Unit,
 ) {
@@ -237,6 +242,11 @@ fun AppShell(
     val chitAmounts: Map<String, Map<Int, Long>> = chitInstalments
         .groupBy { it.chitId }
         .mapValues { (_, rows) -> rows.associate { it.installment to it.amountMinor } }
+
+    // Best MIRR across all chits, for the Home card: "Name · stage N · MIRR x%"
+    val chitHomeLine = remember(chits, chitStages) { chits.mapNotNull { c ->
+        analyseAuction(c, chitStages).filter { it.mirr != null }.maxByOrNull { it.mirr!! }?.let { c.name to it }
+    }.maxByOrNull { it.second.mirr!! }?.let { (name, row) -> "$name · stage ${row.no} · MIRR ${pctText(row.mirr)}" } }
 
     val reminders = buildReminders(
         today = alertsToday,
@@ -286,6 +296,8 @@ fun AppShell(
                         dueCount = dueItems(recurring, LocalDate.now()).size,
                         onReviewDue = { route = Route.Recurring },
                         onOpenEntry = { entry -> route = Route.EditEntry(entry, Route.Tabs) },
+                        chitLine = chitHomeLine,
+                        onOpenChits = { route = Route.Chits },
                     )
                     AppTab.ACCOUNTS -> accountsContent()
                     AppTab.ADD -> AddPickScreen(onPick = { kind -> route = Route.Pick(kind) })
@@ -483,6 +495,7 @@ fun AppShell(
                 Route.Chits -> ChitsScreen(
                     chits = chits,
                     instalments = chitAmounts,
+                    stages = chitStages,
                     onOpen = { id -> route = Route.ChitDetail(id) },
                     onAdd = { route = Route.ChitNew },
                     onBack = { route = Route.Tabs },
@@ -517,6 +530,8 @@ fun AppShell(
                         ChitDetailScreen(
                             chit = chit,
                             amounts = chitAmounts[chit.id].orEmpty(),
+                            stages = chitStages,
+                            onSaveStage = { n, save -> onSetChitStage(chit.id, n, save) },
                             onMarkPaid = { onMarkChitPaid(chit.id) },
                             onRecordPrize = { route = Route.ChitPrize(chit.id) },
                             onEdit = { route = Route.ChitEdit(chit.id) },
