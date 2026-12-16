@@ -159,7 +159,7 @@ tr.best td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
               <th class="left">Auction month</th>
               <th>Months for bid</th>
               <th>Discount (₹)</th>
-              <th>Instalment override (₹, optional)</th>
+              <th>Amount received (₹, optional)</th>
               <th class="left">Finish</th>
             </tr>
           </thead>
@@ -220,7 +220,8 @@ tr.best td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
       <h2>Assumptions</h2>
       <ul>
         <li>Net received = chit value minus the stage discount and the organiser commission (a percentage of chit value). No tax or late charges.</li>
-        <li>Instalment override: type the amount you pay each period for a stage, if it differs from net received ÷ instalments. Leave it blank to use net received ÷ instalments. Changing the override does not change net received; only the discount does.</li>
+        <li>Amount received (optional): type the amount you actually receive at that auction. It becomes that stage's net received, and the discount is worked out from it (chit value − commission − amount received). Leave it blank to use the discount.</li>
+        <li>Instalment per period is net received ÷ instalments, so it follows the amount received.</li>
         <li>Instalments fall due every <span id="a-interval"></span> months, starting with stage 1. The payout arrives at the stage's period.</li>
         <li>Flat model: the winner pays the instalment of their own stage every period. Period model: every period's instalment is paid.</li>
         <li>MIRR uses the dates of each instalment and the auction payout, with the borrowing and reinvestment rates above. Total gain = net received − total paid.</li>
@@ -330,7 +331,7 @@ const DEFAULT = {
     { label: 'November 2028',  discount: '', locked: false, override: '' },
     { label: 'March 2029',     discount: '', locked: false, override: '' },
     { label: 'July 2029',      discount: '', locked: false, override: '' },
-    { label: 'November 2029',  discount: '', locked: false, override: '100000' }
+    { label: 'November 2029',  discount: '', locked: false, override: '' }
   ]
 };
 
@@ -487,6 +488,8 @@ S.discountMode = 'calc'; // discounts come from the monthly minimum bid; Finish 
 if (S.finRate === undefined) S.finRate = 12;
 if (S.reinvRate === undefined) S.reinvRate = 7.5;
 if (!S.fdRate75) { S.reinvRate = 7.5; S.fdRate75 = true; } // FD rate kept at 7.5 for saved copies too
+// Old overrides were instalment amounts; the field now holds the amount received, so clear them once
+if (!S.receivedV1) { S.stages.forEach(st => { st.override = ''; }); S.receivedV1 = true; }
 if (!S.startMonth) S.startMonth = '2026-03';
 // Convert saved Tamil month names to English calendar months (Panguni ≈ Mar, Aadi ≈ Jul, Karthigai ≈ Nov)
 const TAMIL_TO_ENGLISH = {
@@ -564,12 +567,13 @@ function computeChit() {
     // The commission is also taken from the chit value before the bid is applied
     const baseAfterComm = C * (1 - (Number(S.commission) || 0) / 100);
     const calcDisc = Math.floor((r * m * baseAfterComm / (1 + r * m)) / 1000) * 1000;
-    // A typed discount applies to its stage; every other stage is calculated from the monthly minimum bid
-    const disc = typed != null ? typed : calcDisc;
     const commission = C * ((Number(S.commission) || 0) / 100);
-    const net = C - disc - commission;
+    // An amount received, if typed, fixes net received; the discount then follows from it.
+    // Otherwise a typed discount applies, and every other stage is calculated from the monthly minimum bid.
     const hasOverride = s.override !== '' && s.override != null && isFinite(Number(s.override));
-    const inst = hasOverride ? Number(s.override) : net / n;
+    const disc = hasOverride ? C - commission - Number(s.override) : (typed != null ? typed : calcDisc);
+    const net = C - disc - commission;
+    const inst = net / n;
     return { no: i + 1, label: monthLabel(S.startMonth, i * step), disc, discPct: C ? disc / C : 0, net, inst, override: hasOverride, months: m };
   });
   const totalInst = rows.reduce((a, r) => a + r.inst, 0);
@@ -685,7 +689,7 @@ function renderChit() {
       <td>${rupee(r.disc)}</td>
       <td>${pct(r.discPct)}</td>
       <td>${rupee(r.net)}</td>
-      <td>${rupee(r.inst)}${r.override ? ' <span class="note">(override)</span>' : ''}</td>
+      <td>${rupee(r.inst)}${r.override ? ' <span class="note">(received)</span>' : ''}</td>
       <td>${rupee(cum)}</td>
       <td>${rupee(totalInst - cum)}</td>
     </tr>`;
