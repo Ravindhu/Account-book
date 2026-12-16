@@ -150,7 +150,7 @@ tr.best td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 
     <div class="card">
       <h2>Auction stages</h2>
-      <p class="note">Discount is the amount the chit prize was reduced at that auction. Leave the override blank to use net received ÷ instalments.</p>
+      <p class="note">Discount is the amount the chit prize was reduced at that auction. Enter the monthly amount you pay; net received = monthly amount × instalments. Leave it blank to use the discount.</p>
       <div class="table-wrap">
         <table>
           <thead>
@@ -159,7 +159,7 @@ tr.best td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
               <th class="left">Auction month</th>
               <th>Months for bid</th>
               <th>Discount (₹)</th>
-              <th>Amount received (₹, optional)</th>
+              <th>Monthly amount paid (₹, optional)</th>
               <th class="left">Finish</th>
             </tr>
           </thead>
@@ -220,8 +220,8 @@ tr.best td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
       <h2>Assumptions</h2>
       <ul>
         <li>Net received = chit value minus the stage discount and the organiser commission (a percentage of chit value). No tax or late charges.</li>
-        <li>Amount received (optional): type the amount you actually receive at that auction. It becomes that stage's net received, and the discount is worked out from it (chit value − commission − amount received). Leave it blank to use the discount.</li>
-        <li>Instalment per period is net received ÷ instalments, so it follows the amount received.</li>
+        <li>Monthly amount paid (optional): type what you actually pay each month for that stage, which may be lower than the bid. Net received = monthly amount paid × instalments, and the discount is worked out from it (chit value − commission − net received). Leave it blank to use the discount.</li>
+        <li>Instalment per period is net received ÷ instalments, which equals the monthly amount paid.</li>
         <li>Instalments fall due every <span id="a-interval"></span> months, starting with stage 1. The payout arrives at the stage's period.</li>
         <li>Flat model: the winner pays the instalment of their own stage every period. Period model: every period's instalment is paid.</li>
         <li>MIRR uses the dates of each instalment and the auction payout, with the borrowing and reinvestment rates above. Total gain = net received − total paid.</li>
@@ -495,6 +495,8 @@ if (S.reinvRate === undefined) S.reinvRate = 7.5;
 if (!S.fdRate75) { S.reinvRate = 7.5; S.fdRate75 = true; } // FD rate kept at 7.5 for saved copies too
 // Old overrides were instalment amounts; the field now holds the amount received, so clear them once
 if (!S.receivedV1) { S.stages.forEach(st => { st.override = ''; }); S.receivedV1 = true; }
+// Saved amounts were net received; the field now holds the monthly amount paid, so clear them once
+if (!S.monthlyPaidV1) { S.stages.forEach(st => { st.override = ''; }); S.monthlyPaidV1 = true; }
 // Months left for bid were stored as a fixed 35 for stage 1 and did not follow the instalments; make them automatic once
 if (!S.monthsAutoV1) { S.stages.forEach(st => { st.months = ''; }); S.monthsAutoV1 = true; }
 if (!S.startMonth) S.startMonth = '2026-03';
@@ -575,10 +577,10 @@ function computeChit() {
     const baseAfterComm = C * (1 - (Number(S.commission) || 0) / 100);
     const calcDisc = Math.floor((r * m * baseAfterComm / (1 + r * m)) / 1000) * 1000;
     const commission = C * ((Number(S.commission) || 0) / 100);
-    // An amount received, if typed, fixes net received; the discount then follows from it.
+    // A monthly amount paid, if typed, fixes net received (monthly × instalments); the discount then follows from it.
     // Otherwise a typed discount applies, and every other stage is calculated from the monthly minimum bid.
     const hasOverride = s.override !== '' && s.override != null && isFinite(Number(s.override));
-    const disc = hasOverride ? C - commission - Number(s.override) : (typed != null ? typed : calcDisc);
+    const disc = hasOverride ? C - commission - Number(s.override) * n : (typed != null ? typed : calcDisc);
     const net = C - disc - commission;
     const inst = net / n;
     return { no: i + 1, label: monthLabel(S.startMonth, i * step), disc, discPct: C ? disc / C : 0, net, inst, override: hasOverride, months: m };
@@ -696,7 +698,7 @@ function renderChit() {
       <td>${rupee(r.disc)}</td>
       <td>${pct(r.discPct)}</td>
       <td>${rupee(r.net)}</td>
-      <td>${rupee(r.inst)}${r.override ? ' <span class="note">(received)</span>' : ''}</td>
+      <td>${rupee(r.inst)}${r.override ? ' <span class="note">(paid)</span>' : ''}</td>
       <td>${rupee(cum)}</td>
       <td>${rupee(totalInst - cum)}</td>
     </tr>`;
