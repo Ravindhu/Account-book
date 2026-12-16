@@ -462,6 +462,11 @@ function syncDiscountCells() {
     if (document.activeElement === el) return; // don't overwrite while typing
     el.value = r.disc; // always the discount the analysis is using
   });
+  document.querySelectorAll('[data-k="override"]').forEach((el, i) => {
+    const s = S.stages[i];
+    if (!s || document.activeElement === el) return;
+    el.value = s.override === '' || s.override == null ? '' : s.override;
+  });
   document.querySelectorAll('[data-label]').forEach((el, i) => {
     if (rowsNow[i]) el.textContent = rowsNow[i].label;
   });
@@ -762,7 +767,12 @@ document.addEventListener('input', e => {
     S.lend[t.dataset.lend] = Number(t.value) || 0;
   } else if (t.dataset.k) {
     const s = S.stages[Number(t.dataset.i)];
-    if (t.dataset.k === 'discount' || t.dataset.k === 'months' || t.dataset.k === 'lendMonths') s[t.dataset.k] = t.value === '' ? '' : Number(t.value);
+    if (t.dataset.k === 'discount') {
+      // Typing a discount replaces the amount received for this stage (the last edit wins)
+      s.discount = t.value === '' ? '' : Number(t.value);
+      s.override = '';
+    }
+    else if (t.dataset.k === 'months' || t.dataset.k === 'lendMonths') s[t.dataset.k] = t.value === '' ? '' : Number(t.value);
     else s[t.dataset.k] = (t.dataset.k === 'label' || t.dataset.k === 'override') ? t.value : (Number(t.value) || 0);
   } else {
     return;
