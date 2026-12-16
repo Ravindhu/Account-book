@@ -1,0 +1,778 @@
+<title>Chit and lending analysis</title>
+<meta name="claude:search" content="Chit fund and lending calculator. Enter chit terms and auction discounts on the Chit tab, set lending rates on the Lending input tab, then compare instalment schedules, chit XIRR and lending gains per auction stage on the analysis tabs. Light and dark themes.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+:root {
+  --bg: #f5f4ef;
+  --surface: #ffffff;
+  --fg: #1c1e1a;
+  --muted: #6a6e66;
+  --line: #dcdad1;
+  --accent: #1f6b5a;
+  --accent-soft: #dcebe5;
+  --warn: #8a5a14;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #131511;
+    --surface: #1b1e19;
+    --fg: #ebeae4;
+    --muted: #9a9f95;
+    --line: #2e322c;
+    --accent: #6cc4a8;
+    --accent-soft: #1f3a32;
+    --warn: #e0a85a;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #131511;
+  --surface: #1b1e19;
+  --fg: #ebeae4;
+  --muted: #9a9f95;
+  --line: #2e322c;
+  --accent: #6cc4a8;
+  --accent-soft: #1f3a32;
+  --warn: #e0a85a;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 20px 40px;
+}
+h1 { font-size: 20px; margin: 0 0 4px; font-weight: 700; letter-spacing: -0.01em; }
+h2 { font-size: 15px; margin: 0 0 10px; font-weight: 600; }
+.sub { color: var(--muted); margin: 0 0 16px; }
+.tabs { display: flex; flex-wrap: wrap; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; margin-bottom: 18px; width: fit-content; max-width: 100%; }
+.tabs a { padding: 8px 14px; color: var(--muted); text-decoration: none; font-weight: 500; white-space: nowrap; }
+.tabs a + a { border-left: 1px solid var(--line); }
+.tabs a[aria-current="page"] { background: var(--accent); color: var(--bg); }
+.view[hidden] { display: none !important; }
+.card {
+  background: var(--surface); border: 1px solid var(--line); border-radius: 10px;
+  padding: 16px; margin-bottom: 16px;
+}
+.grid-terms { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+label { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 12px; font-weight: 500; }
+input, select {
+  font: inherit; color: var(--fg); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 6px; padding: 7px 9px; width: 100%; min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.table-wrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 8px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th { color: var(--muted); font-weight: 500; font-size: 12px; }
+th.left, td.left { text-align: left; }
+td.num { text-align: left; color: var(--muted); width: 36px; }
+#inputs-body td:nth-child(2) input { min-width: 130px; }
+#inputs-body input[type="number"] { min-width: 100px; }
+.btns { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+button {
+  font: inherit; font-weight: 500; color: var(--fg); background: var(--surface);
+  border: 1px solid var(--line); border-radius: 6px; padding: 7px 12px; cursor: pointer;
+}
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.tile { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+.tile .k { color: var(--muted); font-size: 12px; }
+.tile .v { font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 2px; }
+.tile .s { color: var(--muted); font-size: 12px; }
+tr.best td { background: var(--accent-soft); }
+tr.best td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+.bar { display: inline-block; height: 8px; border-radius: 4px; background: var(--accent); vertical-align: middle; margin-right: 8px; }
+.neg { color: var(--warn); }
+.note { color: var(--muted); font-size: 12px; margin: 0 0 10px; }
+.notes ul { margin: 0; padding-left: 18px; }
+.notes li { color: var(--muted); font-size: 12px; margin-bottom: 4px; }
+.section-title { margin: 22px 0 10px; font-size: 16px; font-weight: 700; }
+</style>
+
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+<div class="wrap">
+  <h1>Chit and lending analysis</h1>
+  <p class="note" id="save-note" role="status">Loading saved values…</p>
+  <p class="sub">Enter the chit terms once on the Chit tab. Lending settings are kept on their own tab, and each analysis reads from the inputs.</p>
+
+  <nav class="tabs" aria-label="Sections">
+    <a href="#chit" data-tab="chit">Chit</a>
+    <a href="#lending" data-tab="lending">Lending</a>
+  </nav>
+
+  <!-- CHIT: inputs and analysis together -->
+  <section id="chit" class="view">
+    <div class="card">
+      <h2>Chit terms</h2>
+      <div class="grid-terms">
+        <label>Chit value (₹)
+          <input type="number" inputmode="numeric" min="0" data-term="chitValue">
+        </label>
+        <label>Number of instalments (auction stages)
+          <input type="number" inputmode="numeric" min="1" max="60" data-term="instalments">
+        </label>
+        <label>Months between instalments
+          <input type="number" inputmode="numeric" min="1" data-term="interval">
+        </label>
+        <label>Monthly minimum bid (% per month)
+          <input type="number" inputmode="decimal" min="0" step="0.01" data-term="minBid">
+        </label>
+        <label>First auction month
+          <input type="month" data-term="startMonth">
+        </label>
+        <label>Organiser commission (% of chit value)
+          <input type="number" inputmode="decimal" min="0" step="0.01" data-term="commission">
+        </label>
+        <label>MIRR borrowing rate (% p.a.)
+          <input type="number" inputmode="decimal" min="0" step="0.01" data-term="finRate">
+        </label>
+        <label>MIRR reinvestment rate (% p.a., e.g. FD)
+          <input type="number" inputmode="decimal" min="0" step="0.01" data-term="reinvRate">
+        </label>
+        <label>Payment model
+          <select data-term="model">
+            <option value="flat">Winner pays their stage instalment every period</option>
+            <option value="period">Each period's own instalment</option>
+          </select>
+        </label>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Auction stages</h2>
+      <p class="note">Discount is the amount the chit prize was reduced at that auction. Leave the override blank to use net received ÷ instalments.</p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th class="left">No.</th>
+              <th class="left">Auction month</th>
+              <th>Months for bid</th>
+              <th>Discount (₹)</th>
+              <th>Instalment override (₹, optional)<div class="note">Type the instalment you pay each period for this stage. Leave it blank to use net received ÷ instalments. Net received does not change with this value; it changes with the discount.</div></th>
+              <th class="left">Finish</th>
+            </tr>
+          </thead>
+          <tbody id="inputs-body"></tbody>
+        </table>
+      </div>
+      <div class="btns">
+        <button type="button" id="restore">Restore example figures</button>
+      </div>
+    </div>
+
+    <h3 class="section-title">Chit analysis</h3>
+    <div id="summary" class="tiles"></div>
+
+    <div class="card">
+      <h2>Future instalment schedule</h2>
+      <p class="note">The instalment payable at each period, with running totals.</p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th class="left">Period</th>
+              <th class="left">Auction month</th>
+              <th>Discount</th>
+              <th>Discount %</th>
+              <th>Net received</th>
+              <th>Instalment this period</th>
+              <th>Cumulative paid</th>
+              <th>Still to pay</th>
+            </tr>
+          </thead>
+          <tbody id="schedule-body"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Chit returns by auction stage</h2>
+      <p class="note">Total gain is net received minus everything paid. MIRR uses your borrowing rate for payments and your reinvestment rate for the payout. The highlighted row has the highest MIRR.</p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th class="left">Stage</th>
+              <th class="left">Auction month</th>
+              <th>Net received</th>
+              <th>Total paid</th>
+              <th>Total gain / (loss)</th>
+              <th>MIRR</th>
+            </tr>
+          </thead>
+          <tbody id="returns-body"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card notes">
+      <h2>Assumptions</h2>
+      <ul>
+        <li>Net received = chit value minus the stage discount and the organiser commission (a percentage of chit value). No tax or late charges.</li>
+        <li>Instalments fall due every <span id="a-interval"></span> months, starting with stage 1. The payout arrives at the stage's period.</li>
+        <li>Flat model: the winner pays the instalment of their own stage every period. Period model: every period's instalment is paid.</li>
+        <li>MIRR uses the dates of each instalment and the auction payout, with the borrowing and reinvestment rates above. Total gain = net received − total paid.</li>
+        <li>A stage with a negative MIRR is best compared with a loan rate, since the payout arrives early and is repaid later.</li>
+        <li>Timing follows the instalment interval, not the calendar labels in the auction month column.</li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- LENDING: inputs and analysis together -->
+  <section id="lending" class="view" hidden>
+    <div class="card">
+      <h2>Lending terms</h2>
+      <p class="note">The amount lent is the net received from each auction stage. Each stage's lending runs to the end of the lending period, so it stays in step with the chit.</p>
+      <div class="grid-terms">
+        <label>Lending interest (% p.a., paid monthly)
+          <input type="number" inputmode="decimal" min="0" step="0.01" data-lend="rate">
+        </label>
+        <label>Reinvestment return (% p.a., compounded monthly)
+          <input type="number" inputmode="decimal" min="0" step="0.01" data-lend="reinvest">
+        </label>
+        <label>Lending period (months, same as chit duration)
+          <input type="number" inputmode="numeric" data-lend="duration" readonly>
+        </label>
+      </div>
+      <p class="note" style="margin-top:12px">Stage 1 lends for the full period. Each later stage lends for the period left after its start, so the last stage lends for one interval.</p>
+    </div>
+
+    <h3 class="section-title">Lending analysis</h3>
+    <div id="lend-summary" class="tiles"></div>
+
+    <div class="card">
+      <h2>Lending by auction stage</h2>
+      <p class="note">Interest received monthly is reinvested at the reinvestment return. Gain is maturity value minus everything paid into the chit. The reinvested interest column is the extra from lending over the chit alone.</p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th class="left">Stage</th>
+              <th class="left">Auction month</th>
+              <th>Net lent</th>
+              <th>Lending period (months)</th>
+              <th>Monthly interest</th>
+              <th>Interest reinvested</th>
+              <th>Maturity value</th>
+              <th>Total chit paid</th>
+              <th>Chit-only total gain</th>
+              <th>Total gain with lending</th>
+              <th>XIRR</th>
+              <th>MIRR</th>
+            </tr>
+          </thead>
+          <tbody id="lend-body"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card notes">
+      <h2>Assumptions</h2>
+      <ul>
+        <li>Each stage's net received is lent at the lending rate from the auction month to the end of the lending period.</li>
+        <li>Monthly interest is reinvested at the reinvestment return, compounded monthly, and returned with principal at the end of the period.</li>
+        <li>Chit instalments are paid from your own pocket as on the Chit tab. No defaults, taxes or collection costs.</li>
+        <li>MIRR uses the borrowing and reinvestment rates set on the Chit tab, over the full chit duration.</li>
+        <li>Total gain ignores timing. XIRR and MIRR show the timing effect. XIRR shows — when more than one rate fits the cash flows.</li>
+        <li>In the flat model the instalments add up to the net received, so returns are 0%. Use the period model for returns that vary by stage.</li>
+      </ul>
+    </div>
+  </section>
+</div>
+
+<script>
+const KEY = 'chit-investment-analysis-v1';
+const DEFAULT = {
+  chitValue: 1000000,
+  instalments: 10,
+  interval: 4,
+  model: 'period',
+  discountMode: 'calc',
+  minBid: 1,
+  commission: 0,
+  finRate: 12,
+  reinvRate: 6.5,
+  lend: { rate: 18, reinvest: 12, duration: 40 },
+  stages: [
+    { label: 'March 2026',     discount: '', locked: false, months: 35, override: '' },
+    { label: 'March 2027',     discount: '', locked: false, override: '' },
+    { label: 'July 2027',      discount: '', locked: false, override: '' },
+    { label: 'November 2027',  discount: '', locked: false, override: '' },
+    { label: 'March 2028',     discount: '', locked: false, override: '' },
+    { label: 'July 2028',      discount: '', locked: false, override: '' },
+    { label: 'November 2028',  discount: '', locked: false, override: '' },
+    { label: 'March 2029',     discount: '', locked: false, override: '' },
+    { label: 'July 2029',      discount: '', locked: false, override: '' },
+    { label: 'November 2029',  discount: '', locked: false, override: '100000' }
+  ]
+};
+
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const rupee = n => (n == null || !isFinite(n)) ? '—' : (n < 0 ? '−' : '') + '₹' + Math.abs(Math.round(n)).toLocaleString('en-IN');
+const pct = x => (x == null || !isFinite(x)) ? '—' : (x * 100).toFixed(2) + '%';
+const clone = o => JSON.parse(JSON.stringify(o));
+// Months left for bid at each auction stage, from your notes.
+// Discount = r × months × net received, where r is the monthly minimum bid; solved for the chit value: r·m·C ÷ (1 + r·m)
+const BID_MONTHS = [35, 32, 28, 24, 20, 16, 12, 8, 4, 0];
+function ensureStages() {
+  S.stages.forEach((s, i) => {
+    if (s.months === undefined) s.months = '';
+    if (s.locked === undefined) { s.locked = false; if (S.discountMode === 'calc') s.discount = ''; }
+  });
+}
+
+function load() {
+  try { const raw = localStorage.getItem(KEY); return raw ? JSON.parse(raw) : null; }
+  catch (e) { return null; }
+}
+// Saved values: this browser keeps a copy, and the artifact's database keeps the shared copy.
+const DOC = 'chit-analysis/state';
+let db = null;
+let dbReady = false;
+let dbTimer = null;
+let dbSaving = false;
+let dbQueued = false;
+let pendingRemote = null;
+const setNote = text => { const el = $('#save-note'); if (el) el.textContent = text; };
+function saveLocal() {
+  try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {}
+}
+function persist() {
+  saveLocal();
+  refresh();
+  scheduleDbSave();
+}
+function scheduleDbSave() {
+  if (!db || !dbReady) return;
+  clearTimeout(dbTimer);
+  dbTimer = setTimeout(saveToDb, 500);
+}
+// One write at a time: a change made during a write is saved right after it
+async function saveToDb() {
+  if (!db || !dbReady) return;
+  if (dbSaving) { dbQueued = true; return; }
+  dbSaving = true;
+  try {
+    await db.doc(DOC).set({ state: clone(S), savedAt: new Date().toISOString() });
+    setNote('Saved. These values stay after you close the page.');
+  } catch (e) {
+    setNote(e && e.code === 'not_granted' || e && e.code === 'invalid_argument'
+      ? 'Read only for you: changes are kept in this browser only.'
+      : 'Could not save to the artifact. Changes are kept in this browser.');
+  } finally {
+    dbSaving = false;
+    if (dbQueued) { dbQueued = false; saveToDb(); }
+  }
+}
+function isInputFocused() {
+  const a = document.activeElement;
+  return !!a && (a.tagName === 'INPUT' || a.tagName === 'SELECT' || a.tagName === 'TEXTAREA');
+}
+// Show a saved copy from another device or tab. Wait while the user is typing so the table is not rebuilt under them.
+function applyRemote(remote) {
+  if (!remote || JSON.stringify(remote) === JSON.stringify(S)) return;
+  if (isInputFocused()) { pendingRemote = remote; return; }
+  S = clone(remote);
+  ensureStages();
+  saveLocal();
+  renderInputs();
+  refresh();
+}
+document.addEventListener('focusout', () => setTimeout(() => {
+  if (pendingRemote && !isInputFocused()) { const r = pendingRemote; pendingRemote = null; applyRemote(r); }
+}, 0));
+async function connectDb() {
+  let api = null;
+  try { api = window.claude && window.claude.use ? await window.claude.use('db') : null; } catch (e) { api = null; }
+  if (!api) { setNote('Values are kept in this browser only.'); return; }
+  db = api;
+  const timer = setTimeout(() => { if (!dbReady) setNote('Saved values are taking a while to load. Showing this browser\'s copy.'); }, 10000);
+  db.doc(DOC).onSnapshot(snap => {
+    if (snap.metadata.fromCache) return;
+    clearTimeout(timer);
+    const remote = snap.exists ? (snap.data() || {}).state : null;
+    if (!dbReady) {
+      dbReady = true;
+      if (remote) { applyRemote(remote); setNote('Saved. These values stay after you close the page.'); }
+      else if (JSON.stringify(S) !== JSON.stringify(DEFAULT)) { scheduleDbSave(); }
+      else { setNote('Changes you make are saved to the artifact.'); }
+      return;
+    }
+    applyRemote(remote);
+  }, err => {
+    clearTimeout(timer);
+    setNote('Saved values are unavailable right now. Changes are kept in this browser.');
+  });
+}
+// Re-run every calculation whenever an input changes, on either tab
+function refresh() {
+  $('[data-lend="duration"]').value = chitDuration();
+  syncDiscountCells();
+  renderChit();
+  renderLending();
+}
+// In calculated mode the discount column shows the computed figure and is read-only
+function syncDiscountCells() {
+  const rowsNow = computeChit().rows;
+  document.querySelectorAll('[data-k="discount"]').forEach((el, i) => {
+    const s = S.stages[i], r = rowsNow[i];
+    if (!s || !r) return;
+    el.readOnly = !!s.locked;
+    if (document.activeElement === el) return; // don't overwrite while typing
+    el.value = r.disc; // always the discount the analysis is using
+  });
+  document.querySelectorAll('[data-label]').forEach((el, i) => {
+    if (rowsNow[i]) el.textContent = rowsNow[i].label;
+  });
+  document.querySelectorAll('[data-k="months"]').forEach((el, i) => {
+    const s = S.stages[i], r = rowsNow[i];
+    if (!s || !r || document.activeElement === el) return;
+    el.value = r.months;
+  });
+}
+// English month name for the auction that falls `add` months after the first auction month (YYYY-MM)
+function monthLabel(ym, add) {
+  const [y, m] = String(ym || '2026-03').split('-').map(Number);
+  return new Date(y, (m || 1) - 1 + add, 1).toLocaleString('en-US', { month: 'long', year: 'numeric' });
+}
+// Chit duration = months between instalments × number of instalments
+function chitDuration() {
+  return (Number(S.interval) || 1) * (Number(S.instalments) || 1);
+}
+
+let S = load() || clone(DEFAULT);
+S.stages = Array.isArray(S.stages) ? S.stages : clone(DEFAULT.stages);
+S.lend = Object.assign({}, DEFAULT.lend, S.lend || {});
+S.discountMode = 'calc'; // discounts come from the monthly minimum bid; Finish locks a typed value
+if (S.finRate === undefined) S.finRate = 12;
+if (S.reinvRate === undefined) S.reinvRate = 6.5;
+if (!S.startMonth) S.startMonth = '2026-03';
+// Convert saved Tamil month names to English calendar months (Panguni ≈ Mar, Aadi ≈ Jul, Karthigai ≈ Nov)
+const TAMIL_TO_ENGLISH = {
+  'Panguni 2027': 'March 2027', 'Aadi 2027': 'July 2027', 'Karthigai 2027': 'November 2027',
+  'Panguni 2028': 'March 2028', 'Aadi 2028': 'July 2028', 'Karthigai 2028': 'November 2028',
+  'Panguni 2029': 'March 2029', 'Aadi 2029': 'July 2029', 'Karthigai 2029': 'November 2029'
+};
+S.stages.forEach(s => { if (TAMIL_TO_ENGLISH[s.label]) s.label = TAMIL_TO_ENGLISH[s.label]; });
+ensureStages();
+// One-time reset: discounts typed in older versions are cleared so the bid formula drives the unlocked stages
+if (!S.discountsReset) {
+  S.stages.forEach(s => { if (!s.locked) s.discount = ''; });
+  S.discountsReset = true;
+}
+// One-time reset: bid months become automatic from the instalments and interval (stage 1 keeps 35, as in your notes)
+if (!S.monthsReset) {
+  S.stages.forEach((s, i) => { s.months = i === 0 ? 35 : ''; });
+  S.monthsReset = true;
+}
+while (S.stages.length < S.instalments) S.stages.push({ label: '', discount: 0, override: '' });
+
+// XIRR by bisection on the annual rate; cash flows as {t: years, v: amount}
+function xirr(cfs) {
+  const f = r => cfs.reduce((s, c) => s + c.v / Math.pow(1 + r, c.t), 0);
+  // If the cash flows net to exactly zero at 0%, the root sits at 0 and cannot be bracketed by bisection
+  const scale = cfs.reduce((s, c) => s + Math.abs(c.v), 0) || 1;
+  if (Math.abs(f(0)) <= 1e-9 * scale) return 0;
+  // Find every sign change between -50% and +500% a year. Only a single answer is returned; several answers give null
+  const roots = [];
+  let lo = null, flo = null;
+  for (let r = -0.5; r <= 5; r += 0.0025) {
+    const fr = f(r);
+    if (!isFinite(fr)) { lo = null; continue; }
+    if (lo !== null && flo * fr <= 0) {
+      let a = lo, b = r, fa = flo;
+      for (let i = 0; i < 200; i++) {
+        const mid = (a + b) / 2, fm = f(mid);
+        if (Math.abs(fm) < 1e-7) { a = b = mid; break; }
+        if (fa * fm < 0) { b = mid; } else { a = mid; fa = fm; }
+      }
+      roots.push((a + b) / 2);
+    }
+    lo = r; flo = fr;
+  }
+  return roots.length === 1 ? roots[0] : null;
+}
+
+// MIRR: negative flows discounted at the borrowing rate, positive flows compounded at the reinvestment rate
+function mirr(cfs) {
+  // Measure both chit and lending over the full chit duration (instalments × interval)
+  const T = Math.max(chitDuration() / 12, ...cfs.map(c => c.t));
+  if (!(T > 0)) return null;
+  const fin = (Number(S.finRate) || 0) / 100, reinv = (Number(S.reinvRate) || 0) / 100;
+  let pv = 0, fv = 0;
+  cfs.forEach(c => {
+    if (c.v < 0) pv += c.v / Math.pow(1 + fin, c.t);
+    else if (c.v > 0) fv += c.v * Math.pow(1 + reinv, T - c.t);
+  });
+  if (pv >= 0 || fv <= 0) return null;
+  return Math.pow(fv / -pv, 1 / T) - 1;
+}
+
+// Chit model: stage rows, instalments, paid and chit-only returns
+function computeChit() {
+  const C = Number(S.chitValue) || 0;
+  const n = Math.max(1, Number(S.instalments) || 1);
+  const step = Math.max(1, Number(S.interval) || 1);
+  const rows = S.stages.slice(0, n).map((s, i) => {
+    // Months left for bid: automatic from the instalments and interval unless a value is typed
+    const auto = (n - (i + 1)) * step;
+    const m = (s.months === '' || s.months == null) ? auto : Math.max(0, Number(s.months) || 0);
+    const r = (Number(S.minBid) || 0) / 100;
+    // A finished (locked) stage keeps its typed discount; other stages follow the mode
+    const typed = (s.discount === '' || s.discount == null) ? null : Number(s.discount);
+    // The commission is also taken from the chit value before the bid is applied
+    const baseAfterComm = C * (1 - (Number(S.commission) || 0) / 100);
+    const calcDisc = Math.floor((r * m * baseAfterComm / (1 + r * m)) / 1000) * 1000;
+    // A typed discount applies to its stage; every other stage is calculated from the monthly minimum bid
+    const disc = typed != null ? typed : calcDisc;
+    const commission = C * ((Number(S.commission) || 0) / 100);
+    const net = C - disc - commission;
+    const hasOverride = s.override !== '' && s.override != null && isFinite(Number(s.override));
+    const inst = hasOverride ? Number(s.override) : net / n;
+    return { no: i + 1, label: monthLabel(S.startMonth, i * step), disc, discPct: C ? disc / C : 0, net, inst, override: hasOverride, months: m };
+  });
+  const totalInst = rows.reduce((a, r) => a + r.inst, 0);
+
+  rows.forEach((r, k) => {
+    const cfs = [];
+    let paid = 0;
+    rows.forEach((p, j) => {
+      const amt = S.model === 'flat' ? rows[k].inst : p.inst;
+      cfs.push({ t: (j * step) / 12, v: -amt });
+      paid += amt;
+    });
+    cfs.push({ t: (k * step) / 12, v: r.net });
+    r.paid = paid;
+    r.gain = r.net - paid;
+    r.xirr = xirr(cfs);
+    r.mirr = mirr(cfs);
+  });
+  return { rows, totalInst, n, step, C };
+}
+
+// Lending model: lend each stage's net received; reinvest monthly interest; paid chit instalments from pocket
+function computeLending(base) {
+  const { rows, step } = base;
+  const r = (Number(S.lend.rate) || 0) / 1200;
+  const rr = (Number(S.lend.reinvest) || 0) / 1200;
+  const D = Math.max(1, chitDuration());
+  return rows.map((row, k) => {
+    const L = D - k * step;
+    const valid = L > 0;
+    const amt = row.net;
+    const I = valid ? amt * r : 0;
+    const fv = valid ? (rr > 0 ? I * (Math.pow(1 + rr, L) - 1) / rr : I * L) : 0;
+    const maturity = valid ? amt + fv : 0;
+    const gain = maturity - row.paid;
+    const cfs = rows.map((p, j) => ({ t: (j * step) / 12, v: -(S.model === 'flat' ? row.inst : p.inst) }));
+    cfs.push({ t: D / 12, v: maturity });
+    return {
+      no: row.no, label: row.label, amt, L, I, fv, maturity,
+      paid: row.paid, gain, chitGain: row.gain, extra: fv,
+      xirr: valid ? xirr(cfs) : null,
+      mirr: valid ? mirr(cfs) : null
+    };
+  });
+}
+
+function renderInputs() {
+  $('[data-term="chitValue"]').value = S.chitValue;
+  $('[data-term="instalments"]').value = S.instalments;
+  $('[data-term="interval"]').value = S.interval;
+  $('[data-term="model"]').value = S.model;
+  $('[data-term="minBid"]').value = S.minBid;
+  $('[data-term="commission"]').value = S.commission ?? 0;
+  $('[data-term="finRate"]').value = S.finRate;
+  $('[data-term="startMonth"]').value = S.startMonth;
+  $('[data-term="reinvRate"]').value = S.reinvRate;
+  $('[data-lend="rate"]').value = S.lend.rate;
+  $('[data-lend="reinvest"]').value = S.lend.reinvest;
+  $('[data-lend="duration"]').value = chitDuration();
+  const n = Math.max(1, Number(S.instalments) || 1);
+  $('#inputs-body').innerHTML = S.stages.slice(0, n).map((s, i) => `
+    <tr>
+      <td class="num">${i + 1}</td>
+      <td class="left" data-label="${i}"></td>
+      <td><input type="number" inputmode="numeric" min="0" data-k="months" data-i="${i}" value="${esc(s.months)}"></td>
+      <td><input type="number" inputmode="numeric" min="0" data-k="discount" data-i="${i}" value="${esc(s.discount)}"></td>
+      <td><input type="number" inputmode="numeric" min="0" data-k="override" data-i="${i}" value="${esc(s.override)}" placeholder="auto"></td>
+      <td class="left"><button type="button" data-finish="${i}">${s.locked ? 'Unlock' : 'Finish'}</button> <span class="note">${s.locked ? 'Locked' : (s.discount === '' || s.discount == null ? 'Auto' : 'Not finished')}</span></td>
+    </tr>`).join('');
+  syncDiscountCells();
+}
+
+function renderChit() {
+  const base = computeChit();
+  const { rows, totalInst, n, step, C } = base;
+  $('#a-interval').textContent = step;
+
+  const best = rows.reduce((b, r) => (r.mirr != null && (b == null || r.mirr > b.mirr)) ? r : b, null);
+  const avgGain = best ? best.gain : 0;
+  const discs = rows.map(r => r.disc);
+  $('#summary').innerHTML = `
+    <div class="tile"><div class="k">Chit value</div><div class="v">${rupee(C)}</div><div class="s">${n} stages, every ${step} months</div></div>
+    <div class="tile"><div class="k">Total instalments</div><div class="v">${rupee(totalInst)}</div><div class="s">Sum of all period instalments</div></div>
+    <div class="tile"><div class="k">Organiser commission</div><div class="v">${rupee(C * (Number(S.commission) || 0) / 100)}</div><div class="s">${Number(S.commission) || 0}% of chit value, deducted from each payout</div></div>
+    <div class="tile"><div class="k">Discount range</div><div class="v">${rupee(Math.min(...discs))} – ${rupee(Math.max(...discs))}</div><div class="s">Across ${n} auctions</div></div>
+    <div class="tile"><div class="k">Best FD strategy (stage ${best ? best.no : '—'})</div><div class="v">${best ? pct(best.mirr) : '—'}</div><div class="s">${best ? esc(best.label) + ', MIRR at ' + (Number(S.reinvRate) || 0) + '% reinvestment' : ''}</div></div>
+    <div class="tile"><div class="k">Total gain at best FD stage</div><div class="v">${rupee(avgGain)}</div><div class="s">Net received minus total paid, for the stage above</div></div>`;
+
+  let cum = 0;
+  $('#schedule-body').innerHTML = rows.map(r => {
+    cum += r.inst;
+    return `<tr>
+      <td class="left">${r.no}</td>
+      <td class="left">${esc(r.label)}</td>
+      <td>${rupee(r.disc)}</td>
+      <td>${pct(r.discPct)}</td>
+      <td>${rupee(r.net)}</td>
+      <td>${rupee(r.inst)}${r.override ? ' <span class="note">(override)</span>' : ''}</td>
+      <td>${rupee(cum)}</td>
+      <td>${rupee(totalInst - cum)}</td>
+    </tr>`;
+  }).join('');
+
+  const maxX = Math.max(0.0001, ...rows.map(r => r.xirr != null && r.xirr > 0 ? r.xirr : 0));
+  $('#returns-body').innerHTML = rows.map(r => {
+    const isBest = best && r === best;
+    const w = r.xirr != null && r.xirr > 0 ? Math.round((r.xirr / maxX) * 90) : 0;
+    const xcell = r.xirr == null ? '—' : `<span class="bar" style="width:${w}px"></span>${pct(r.xirr)}`;
+    return `<tr class="${isBest ? 'best' : ''}">
+      <td class="left">${r.no}</td>
+      <td class="left">${esc(r.label)}</td>
+      <td>${rupee(r.net)}</td>
+      <td>${rupee(r.paid)}</td>
+      <td class="${r.gain < 0 ? 'neg' : ''}">${rupee(r.gain)}</td>
+      <td class="${r.mirr < 0 ? 'neg' : ''}">${pct(r.mirr)}</td>
+    </tr>`;
+  }).join('');
+}
+
+function renderLending() {
+  const base = computeChit();
+  const rows = computeLending(base);
+  const valid = rows.filter(r => r.L > 0);
+  const bestGain = valid.reduce((b, r) => (b == null || r.gain > b.gain) ? r : b, null);
+  const bestX = valid.reduce((b, r) => (r.xirr != null && (b == null || r.xirr > b.xirr)) ? r : b, null);
+  const bestM = valid.reduce((b, r) => (r.mirr != null && (b == null || r.mirr > b.mirr)) ? r : b, null);
+  const avgExtra = valid.length ? valid.reduce((a, r) => a + r.extra, 0) / valid.length : 0;
+
+  $('#lend-summary').innerHTML = `
+    <div class="tile"><div class="k">Lending rate</div><div class="v">${S.lend.rate}% p.a.</div><div class="s">Paid monthly, reinvested at ${S.lend.reinvest}%</div></div>
+    <div class="tile"><div class="k">Best lending strategy (stage ${bestGain ? bestGain.no : '—'})</div><div class="v">${bestGain ? rupee(bestGain.gain) : '—'}</div><div class="s">${bestGain ? 'Gain with lending, ' + esc(bestGain.label) : ''}</div></div>
+    <div class="tile"><div class="k">Best XIRR with lending</div><div class="v">${bestX ? pct(bestX.xirr) : '—'}</div><div class="s">${bestX ? esc(bestX.label) : ''}</div></div>
+    <div class="tile"><div class="k">Best lending MIRR (stage ${bestM ? bestM.no : '—'})</div><div class="v">${bestM ? pct(bestM.mirr) : '—'}</div><div class="s">${bestM ? esc(bestM.label) : ''}</div></div>
+    <div class="tile"><div class="k">Average extra from lending</div><div class="v">${rupee(avgExtra)}</div><div class="s">Per stage, over chit-only gain</div></div>`;
+
+  $('#lend-body').innerHTML = rows.map(r => {
+    const isBest = bestGain && r === bestGain;
+    return `<tr class="${isBest ? 'best' : ''}">
+      <td class="left">${r.no}</td>
+      <td class="left">${esc(r.label)}</td>
+      <td>${rupee(r.amt)}</td>
+      <td>${r.L > 0 ? r.L : '—'}</td>
+      <td>${rupee(r.I)}</td>
+      <td>${rupee(r.fv)}</td>
+      <td>${rupee(r.maturity)}</td>
+      <td>${rupee(r.paid)}</td>
+      <td class="${r.chitGain < 0 ? 'neg' : ''}">${rupee(r.chitGain)}</td>
+      <td class="${r.gain < 0 ? 'neg' : ''}">${rupee(r.gain)}</td>
+      <td>${pct(r.xirr)}</td>
+      <td>${pct(r.mirr)}</td>
+    </tr>`;
+  }).join('');
+}
+
+function setTab() {
+  const h = location.hash;
+  const name = h === '#lending' ? 'lending' : 'chit';
+  document.querySelectorAll('.view').forEach(v => v.hidden = v.id !== name);
+  document.querySelectorAll('.tabs a').forEach(a => a.setAttribute('aria-current', a.dataset.tab === name ? 'page' : 'false'));
+  if (name === 'chit') renderChit();
+  if (name === 'lending') renderLending();
+}
+
+document.addEventListener('input', e => {
+  const t = e.target;
+  if (t.dataset.term && t.dataset.term !== 'instalments' && t.dataset.term !== 'model' && t.dataset.term !== 'startMonth') {
+    S[t.dataset.term] = Number(t.value) || 0;
+  } else if (t.dataset.lend) {
+    S.lend[t.dataset.lend] = Number(t.value) || 0;
+  } else if (t.dataset.k) {
+    const s = S.stages[Number(t.dataset.i)];
+    if (t.dataset.k === 'discount' || t.dataset.k === 'months') s[t.dataset.k] = t.value === '' ? '' : Number(t.value);
+    else s[t.dataset.k] = (t.dataset.k === 'label' || t.dataset.k === 'override') ? t.value : (Number(t.value) || 0);
+  } else {
+    return;
+  }
+  persist();
+});
+
+document.addEventListener('change', e => {
+  const t = e.target;
+  if (t.dataset.term === 'instalments') {
+    S.instalments = Math.min(60, Math.max(1, Math.floor(Number(t.value)) || 1));
+    while (S.stages.length < S.instalments) S.stages.push({ label: '', discount: '', locked: false, override: '' });
+    persist();
+    renderInputs();
+  } else if (t.dataset.term === 'startMonth') {
+    if (t.value) { S.startMonth = t.value; persist(); }
+  } else if (t.dataset.term === 'interval') {
+    S.interval = Math.max(1, Math.floor(Number(t.value)) || 1);
+    persist();
+  } else if (t.dataset.term === 'discountMode') {
+    if (t.value === 'manual') {
+      // Keep the calculated discounts as the starting typed values
+      computeChit().rows.forEach((r, i) => { if (S.stages[i]) S.stages[i].discount = r.disc; });
+    }
+    S.discountMode = t.value;
+    persist();
+    renderInputs();
+  } else if (t.dataset.term === 'model') {
+    S.model = t.value;
+    persist();
+  }
+});
+
+$('#restore').addEventListener('click', () => {
+  S = clone(DEFAULT);
+  ensureStages();
+  persist();
+  renderInputs();
+  setTab();
+});
+
+// Finish locks the stage's discount (the typed value, or the shown value if nothing typed); Unlock returns it to automatic
+document.addEventListener('click', e => {
+  const idx = e.target.dataset ? e.target.dataset.finish : undefined;
+  if (idx === undefined) return;
+  const s = S.stages[Number(idx)];
+  if (!s) return;
+  if (s.locked) {
+    s.locked = false;
+    s.discount = '';
+  } else {
+    if (s.discount === '' || s.discount == null) s.discount = computeChit().rows[Number(idx)].disc;
+    s.locked = true;
+  }
+  persist();
+  renderInputs();
+});
+
+window.addEventListener('hashchange', setTab);
+renderInputs();
+setTab();
+connectDb();
+</script>
