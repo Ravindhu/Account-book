@@ -322,7 +322,7 @@ const DEFAULT = {
   reinvRate: 7.5,
   lend: { rate: 18, reinvest: 12, duration: 40 },
   stages: [
-    { label: 'March 2026',     discount: '', locked: false, months: 35, override: '' },
+    { label: 'March 2026',     discount: '', locked: false, override: '' },
     { label: 'March 2027',     discount: '', locked: false, override: '' },
     { label: 'July 2027',      discount: '', locked: false, override: '' },
     { label: 'November 2027',  discount: '', locked: false, override: '' },
@@ -495,6 +495,8 @@ if (S.reinvRate === undefined) S.reinvRate = 7.5;
 if (!S.fdRate75) { S.reinvRate = 7.5; S.fdRate75 = true; } // FD rate kept at 7.5 for saved copies too
 // Old overrides were instalment amounts; the field now holds the amount received, so clear them once
 if (!S.receivedV1) { S.stages.forEach(st => { st.override = ''; }); S.receivedV1 = true; }
+// Months left for bid were stored as a fixed 35 for stage 1 and did not follow the instalments; make them automatic once
+if (!S.monthsAutoV1) { S.stages.forEach(st => { st.months = ''; }); S.monthsAutoV1 = true; }
 if (!S.startMonth) S.startMonth = '2026-03';
 // Convert saved Tamil month names to English calendar months (Panguni ≈ Mar, Aadi ≈ Jul, Karthigai ≈ Nov)
 const TAMIL_TO_ENGLISH = {
@@ -511,7 +513,7 @@ if (!S.discountsReset) {
 }
 // One-time reset: bid months become automatic from the instalments and interval (stage 1 keeps 35, as in your notes)
 if (!S.monthsReset) {
-  S.stages.forEach((s, i) => { s.months = i === 0 ? 35 : ''; });
+  S.stages.forEach(s => { s.months = ''; });
   S.monthsReset = true;
 }
 while (S.stages.length < S.instalments) S.stages.push({ label: '', discount: 0, override: '' });
