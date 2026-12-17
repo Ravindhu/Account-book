@@ -180,7 +180,8 @@ fun AppShell(
     onWriteOffLoan: (String, Map<String, String>) -> Unit,
     accountsContent: @Composable () -> Unit,
     assets: List<AssetEntity>,
-    onSaveAsset: (AssetType, String, Map<String, String>) -> Unit,
+    onSaveAsset: (AssetType, String, Map<String, String>, String?) -> Unit,
+    onLinkAssetPurchase: (AssetEntity, String) -> Unit,
     inventory: List<InventoryEntity>,
     pledges: List<PledgeEntity>,
     pledgePayments: List<PledgePaymentEntity>,
@@ -406,9 +407,10 @@ fun AppShell(
                 )
                 is Route.AssetNew -> AssetFormScreen(
                     type = current.type,
+                    accounts = accounts,
                     onBack = { route = Route.AssetPick },
-                    onSave = { name, values ->
-                        onSaveAsset(current.type, name, values)
+                    onSave = { name, values, paidFromId ->
+                        onSaveAsset(current.type, name, values, paidFromId)
                         route = Route.Assets
                     },
                 )
@@ -425,6 +427,7 @@ fun AppShell(
                         repayments = pledgeRepayments.filter { r -> assetPledges.any { it.assetId == asset.id && it.id == r.pledgeId } },
                         accounts = accounts,
                         onPledge = { draft -> onPledgeAsset(asset, draft) },
+                        onLinkPaidFrom = { accountId -> onLinkAssetPurchase(asset, accountId) },
                         onRepay = { draft -> assetPledges.firstOrNull { it.id == asset.pledgedLoanId }?.let { onRepayPledge(it, draft) } },
                     )
                     }

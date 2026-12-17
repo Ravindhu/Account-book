@@ -307,6 +307,7 @@ class MainActivity : FragmentActivity() {
                     onWriteOffLoan = ::writeOffLoan,
                     assets = assets,
                     onSaveAsset = ::saveAsset,
+                    onLinkAssetPurchase = ::linkAssetPurchase,
                     inventory = inventory,
                     pledges = pledges,
                     pledgePayments = pledgePayments,
@@ -607,19 +608,34 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    private fun saveAsset(type: AssetType, name: String, values: Map<String, String>) {
+    /** Adds an asset. When it has a cost and a paying account, the money leaves that account. */
+    private fun saveAsset(type: AssetType, name: String, values: Map<String, String>, paidFromAccountId: String?) {
         lifecycleScope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    database.assetDao().insert(
-                        AssetEntity(
-                            id = UUID.randomUUID().toString(),
-                            type = type.name,
-                            name = name,
-                            fieldsJson = encodeAssetFields(values),
-                            createdAt = System.currentTimeMillis(),
-                        ),
+                    val cost = calcAsset(type, values).value ?: 0L
+                    val linkedAccount = paidFromAccountId?.takeIf { cost > 0L }
+                    val asset = AssetEntity(
+                        id = UUID.randomUUID().toString(),
+                        type = type.name,
+                        name = name,
+                        fieldsJson = encodeAssetFields(values),
+                        createdAt = System.currentTimeMillis(),
+                        paidFromAccountId = linkedAccount,
                     )
+                    if (linkedAccount == null) {
+                        database.assetDao().insert(asset)
+                    } else {
+                        val transactionId = UUID.randomUUID().toString()
+                        database.accountDao().recordAssetPurchase(
+                            asset = asset,
+                            transaction = pledgeTransaction(transactionId, LocalDate.now(), "Bought: $name", "WEALTH_PURCHASE"),
+                            postings = listOf(
+                                pledgePosting(transactionId, "EXTERNAL:ASSET:${asset.id}", "DEBIT", cost),
+                                pledgePosting(transactionId, "ACCOUNT:$linkedAccount", "CREDIT", cost),
+                            ),
+                        )
+                    }
                 }
                 loadAccounts()
             } catch (error: SQLException) {
@@ -1010,6 +1026,37 @@ class MainActivity : FragmentActivity() {
         amountMinor = amountMinor,
         currency = "INR",
     )
+
+    /** Records the paying account for an asset added before that was kept. The money leaves the account, dated when the asset was added. */
+    private fun linkAssetPurchase(asset: AssetEntity, accountId: String) {
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val cost = calcAsset(AssetType.valueOf(asset.type), decodeAssetFields(asset.fieldsJson)).value ?: 0L
+                    require(cost > 0L)
+                    val transactionId = UUID.randomUUID().toString()
+                    val date = java.time.Instant.ofEpochMilli(asset.createdAt).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+                    database.accountDao().linkAssetPurchase(
+                        assetId = asset.id,
+                        accountId = accountId,
+                        transaction = pledgeTransaction(transactionId, date, "Bought: ${asset.name}", "WEALTH_PURCHASE"),
+                        postings = listOf(
+                            pledgePosting(transactionId, "EXTERNAL:ASSET:${asset.id}", "DEBIT", cost),
+                            pledgePosting(transactionId, "ACCOUNT:$accountId", "CREDIT", cost),
+                        ),
+                    )
+                }
+                loadAccounts()
+                Toast.makeText(this@MainActivity, "Paying account recorded.", Toast.LENGTH_SHORT).show()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not link asset", error)
+                Toast.makeText(this@MainActivity, "The paying account could not be saved.", Toast.LENGTH_LONG).show()
+            } catch (error: IllegalArgumentException) {
+                Log.e(TAG, "Could not link asset", error)
+                Toast.makeText(this@MainActivity, "This asset cannot be linked.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
 
     private fun saveRevaluation(asset: AssetEntity, date: LocalDate, newValueMinor: Long) {
         lifecycleScope.launch {
@@ -2506,7 +2553,8 @@ private fun AccountBookScreen(
     entryAttachments: List<EntryAttachmentEntity>,
     onSaveCategoryEntry: (String?, String, EntrySave) -> Unit,
     assets: List<AssetEntity>,
-    onSaveAsset: (AssetType, String, Map<String, String>) -> Unit,
+    onSaveAsset: (AssetType, String, Map<String, String>, String?) -> Unit,
+    onLinkAssetPurchase: (AssetEntity, String) -> Unit,
     inventory: List<InventoryEntity>,
     pledges: List<PledgeEntity>,
     pledgePayments: List<PledgePaymentEntity>,
@@ -2596,6 +2644,7 @@ private fun AccountBookScreen(
             onWriteOffLoan = onWriteOffLoan,
             assets = assets,
             onSaveAsset = onSaveAsset,
+            onLinkAssetPurchase = onLinkAssetPurchase,
             inventory = inventory,
             pledges = pledges,
             pledgePayments = pledgePayments,

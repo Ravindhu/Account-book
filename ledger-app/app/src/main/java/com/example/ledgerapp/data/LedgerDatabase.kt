@@ -99,6 +99,8 @@ data class AssetEntity(
     @ColumnInfo(defaultValue = "ACTIVE") val status: String = "ACTIVE",
     /** The open pledge loan while the asset is PLEDGED. */
     val pledgedLoanId: String? = null,
+    /** The account the asset was paid from. Null for assets added before this was recorded. */
+    val paidFromAccountId: String? = null,
 )
 
 @Entity(tableName = "inventory")
@@ -486,6 +488,49 @@ abstract class AccountDao {
         insertPostings(postings)
         setAssetFields(asset.id, fieldsJson)
         insertValuation(valuation)
+    }
+
+    @Insert
+    protected abstract suspend fun insertAssetRow(asset: AssetEntity)
+
+    @Query("SELECT paidFromAccountId FROM assets WHERE id = :assetId")
+    protected abstract suspend fun paidFromOf(assetId: String): String?
+
+    @Query("UPDATE assets SET paidFromAccountId = :accountId WHERE id = :assetId")
+    protected abstract suspend fun setAssetPaidFrom(assetId: String, accountId: String)
+
+    /** Adds an asset bought from an account. The money leaves that account and the asset is recorded at its cost. */
+    @Transaction
+    open suspend fun recordAssetPurchase(
+        asset: AssetEntity,
+        transaction: LedgerTransactionEntity,
+        postings: List<PostingEntity>,
+    ) {
+        require(transaction.kind == "WEALTH_PURCHASE")
+        require(postings.all { it.transactionId == transaction.id })
+        require(asset.paidFromAccountId != null)
+        insertTransaction(transaction)
+        insertPostings(postings)
+        insertAssetRow(asset)
+    }
+
+    /**
+     * Records the paying account for an asset added before this was recorded. The money leaves that account
+     * as a posting dated when the asset was bought.
+     */
+    @Transaction
+    open suspend fun linkAssetPurchase(
+        assetId: String,
+        accountId: String,
+        transaction: LedgerTransactionEntity,
+        postings: List<PostingEntity>,
+    ) {
+        require(transaction.kind == "WEALTH_PURCHASE")
+        require(postings.all { it.transactionId == transaction.id })
+        require(paidFromOf(assetId) == null)
+        insertTransaction(transaction)
+        insertPostings(postings)
+        setAssetPaidFrom(assetId, accountId)
     }
 
     @Query("SELECT status FROM assets WHERE id = :assetId")
@@ -1266,7 +1311,7 @@ abstract class CustomCategoryDao {
         SubCategoryEntity::class,
         PledgePaymentEntity::class,
     ],
-    version = 21,
+    version = 22,
     exportSchema = false,
 )
 abstract class LedgerDatabase : RoomDatabase() {
@@ -1320,7 +1365,7 @@ abstract class LedgerDatabase : RoomDatabase() {
                         seedDefaultSubCategories(db)
                     }
                 })
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22)
                 .build()
         }
     }
@@ -1405,5 +1450,11 @@ val MIGRATION_20_21 = object : Migration(20, 21) {
                 "`repaymentDate` TEXT NOT NULL, `principalMinor` INTEGER NOT NULL, `interestMinor` INTEGER NOT NULL, " +
                 "`ledgerTransactionId` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, PRIMARY KEY(`id`))",
         )
+    }
+}
+
+val MIGRATION_21_22 = object : Migration(21, 22) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `assets` ADD COLUMN `paidFromAccountId` TEXT")
     }
 }

@@ -153,11 +153,17 @@ fun AssetPickScreen(onPick: (AssetType) -> Unit, onBack: () -> Unit) {
 @Composable
 fun AssetFormScreen(
     type: AssetType,
+    accounts: List<AccountWithBalance>,
     onBack: () -> Unit,
-    onSave: (name: String, values: Map<String, String>) -> Unit,
+    onSave: (name: String, values: Map<String, String>, paidFromAccountId: String?) -> Unit,
 ) {
     val values = remember(type) { mutableStateMapOf<String, String>() }
     var error by remember { mutableStateOf<String?>(null) }
+    var paidFromId by remember(type) { mutableStateOf("") }
+    val cost = calcAsset(type, values.toMap()).value ?: 0L
+    val liquidAccounts = accounts.filter {
+        it.account.type != AccountType.SECURITY_DEPOSIT.name && it.account.type != AccountType.DEMAT_CASH.name
+    }
 
     Column(
         modifier = Modifier
@@ -176,6 +182,15 @@ fun AssetFormScreen(
                 Spacer(Modifier.height(10.dp))
             }
         }
+        if (cost > 0L) {
+            AppCard {
+                MutedText("Paid from. The money leaves this account when the asset is added.")
+                AccountChoice(liquidAccounts, paidFromId) {
+                    paidFromId = it
+                    error = null
+                }
+            }
+        }
         error?.let { Text(it, color = ExpenseRed) }
         Button(
             onClick = {
@@ -184,7 +199,11 @@ fun AssetFormScreen(
                     error = "Enter a name."
                     return@Button
                 }
-                onSave(name, values.toMap())
+                if (cost > 0L && paidFromId.isBlank()) {
+                    error = "Choose the account this was paid from."
+                    return@Button
+                }
+                onSave(name, values.toMap(), paidFromId.takeIf { cost > 0L })
             },
             modifier = Modifier.fillMaxWidth(),
             colors = ButtonDefaults.buttonColors(containerColor = Teal),
@@ -253,7 +272,10 @@ fun AssetDetailScreen(
     accounts: List<AccountWithBalance> = emptyList(),
     onPledge: (AssetPledgeDraft) -> Unit = {},
     onRepay: (PledgeRepaymentDraft) -> Unit = {},
+    onLinkPaidFrom: (String) -> Unit = {},
 ) {
+    var showLink by remember { mutableStateOf(false) }
+    var linkAccountId by remember { mutableStateOf("") }
     val type = AssetType.valueOf(asset.type)
     val workings = calcAsset(type, decodeAssetFields(asset.fieldsJson))
     var showRevalue by remember { mutableStateOf(false) }
@@ -304,6 +326,49 @@ fun AssetDetailScreen(
         // Deposit and repayment accounts: cash and bank accounts only, not deposits or demat cash.
         val liquidAccounts = accounts.filter {
             it.account.type != AccountType.SECURITY_DEPOSIT.name && it.account.type != AccountType.DEMAT_CASH.name
+        }
+        val paidFromName = accounts.firstOrNull { it.account.id == asset.paidFromAccountId }?.account?.name
+        AppCard {
+            if (paidFromName != null) {
+                Row(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Paid from")
+                    Text(paidFromName, fontWeight = FontWeight.SemiBold)
+                }
+            } else {
+                MutedText("Paid from: not recorded yet. Recording it takes the cost out of that account's balance.")
+                OutlinedButton(
+                    onClick = {
+                        linkAccountId = accounts.firstOrNull { it.account.type != AccountType.SECURITY_DEPOSIT.name && it.account.type != AccountType.DEMAT_CASH.name }?.account?.id ?: ""
+                        showLink = true
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = (workings.value ?: 0L) > 0L,
+                ) { Text("Record paying account") }
+            }
+        }
+        if (showLink) {
+            val costNow = workings.value ?: 0L
+            AlertDialog(
+                onDismissRequest = { showLink = false },
+                title = { Text("Record paying account") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        AccountChoice(
+                            accounts.filter { it.account.type != AccountType.SECURITY_DEPOSIT.name && it.account.type != AccountType.DEMAT_CASH.name },
+                            linkAccountId,
+                        ) { linkAccountId = it }
+                        MutedText("This takes ${formatInr(costNow)} out of the chosen account, dated when the asset was added.")
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        if (linkAccountId.isBlank()) return@TextButton
+                        onLinkPaidFrom(linkAccountId)
+                        showLink = false
+                    }) { Text("Record") }
+                },
+                dismissButton = { TextButton(onClick = { showLink = false }) { Text("Cancel") } },
+            )
         }
         if (asset.status == "ACTIVE") {
             OutlinedButton(
