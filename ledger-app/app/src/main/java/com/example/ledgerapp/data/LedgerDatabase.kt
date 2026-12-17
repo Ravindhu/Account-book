@@ -455,6 +455,35 @@ abstract class AccountDao {
     )
     abstract suspend fun getAccountTransactions(accountId: String): List<AccountTxnRow>
 
+    @Query("UPDATE assets SET fieldsJson = :fieldsJson WHERE id = :assetId")
+    protected abstract suspend fun setAssetFields(assetId: String, fieldsJson: String)
+
+    @Insert
+    protected abstract suspend fun insertValuation(valuation: AssetValuationEntity)
+
+    /**
+     * Records a revaluation: the new value is saved on the asset, the valuation is logged, and the ledger
+     * gets the asset and reserve postings. No cash or bank account is touched.
+     */
+    @Transaction
+    open suspend fun recordRevaluation(
+        transaction: LedgerTransactionEntity,
+        postings: List<PostingEntity>,
+        asset: AssetEntity,
+        fieldsJson: String,
+        valuation: AssetValuationEntity,
+    ) {
+        require(transaction.kind == "REVALUATION")
+        require(postings.size == 2)
+        require(postings.all { it.transactionId == transaction.id && it.amountMinor > 0 })
+        require(postings.map { it.side }.toSet() == setOf("DEBIT", "CREDIT"))
+        require(postings.none { it.accountRef.startsWith("ACCOUNT:") })
+        insertTransaction(transaction)
+        insertPostings(postings)
+        setAssetFields(asset.id, fieldsJson)
+        insertValuation(valuation)
+    }
+
     @Query("DELETE FROM accounts WHERE id = :accountId")
     protected abstract suspend fun deleteAccountRow(accountId: String)
 
@@ -1125,6 +1154,7 @@ abstract class CustomCategoryDao {
         LedgerTransactionEntity::class,
         PostingEntity::class,
         AssetEntity::class,
+        AssetValuationEntity::class,
         InventoryEntity::class,
         PledgeEntity::class,
         BorrowerEntity::class,
@@ -1148,7 +1178,7 @@ abstract class CustomCategoryDao {
         SubCategoryEntity::class,
         PledgePaymentEntity::class,
     ],
-    version = 19,
+    version = 20,
     exportSchema = false,
 )
 abstract class LedgerDatabase : RoomDatabase() {
@@ -1202,8 +1232,30 @@ abstract class LedgerDatabase : RoomDatabase() {
                         seedDefaultSubCategories(db)
                     }
                 })
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20)
                 .build()
         }
+    }
+}
+
+/** One revaluation of an asset: its value before and after, and the change. */
+@Entity(tableName = "asset_valuations")
+data class AssetValuationEntity(
+    @PrimaryKey val id: String,
+    val assetId: String,
+    val valuationDate: String,
+    val previousValueMinor: Long,
+    val newValueMinor: Long,
+    val deltaMinor: Long,
+    val createdAt: Long,
+)
+
+val MIGRATION_19_20 = object : Migration(19, 20) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `asset_valuations` (`id` TEXT NOT NULL, `assetId` TEXT NOT NULL, " +
+                "`valuationDate` TEXT NOT NULL, `previousValueMinor` INTEGER NOT NULL, `newValueMinor` INTEGER NOT NULL, " +
+                "`deltaMinor` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        )
     }
 }

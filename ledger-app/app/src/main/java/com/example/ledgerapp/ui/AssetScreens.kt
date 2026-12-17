@@ -1,5 +1,8 @@
 package com.example.ledgerapp.ui
 
+import com.example.ledgerapp.assets.parseRupees
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
 import com.example.ledgerapp.networth.NetWorthModules
 
 import androidx.compose.foundation.clickable
@@ -231,9 +234,13 @@ fun AssetFieldInput(field: FormField, value: String, onChange: (String) -> Unit)
 }
 
 @Composable
-fun AssetDetailScreen(asset: AssetEntity, onBack: () -> Unit) {
+fun AssetDetailScreen(asset: AssetEntity, onBack: () -> Unit, onRevalue: (Long, LocalDate) -> Unit) {
     val type = AssetType.valueOf(asset.type)
     val workings = calcAsset(type, decodeAssetFields(asset.fieldsJson))
+    var showRevalue by remember { mutableStateOf(false) }
+    var newValueText by remember { mutableStateOf("") }
+    var valuationDate by remember { mutableStateOf(LocalDate.now()) }
+    var revalueError by remember { mutableStateOf<String?>(null) }
 
     Column(
         modifier = Modifier
@@ -252,6 +259,15 @@ fun AssetDetailScreen(asset: AssetEntity, onBack: () -> Unit) {
             )
             MutedText("Net value after deductions")
         }
+        Button(
+            onClick = {
+                newValueText = ""
+                valuationDate = LocalDate.now()
+                revalueError = null
+                showRevalue = true
+            },
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Update value") }
         workings.returns?.let { r ->
             AppCard {
                 Text("Return", fontWeight = FontWeight.SemiBold)
@@ -265,6 +281,57 @@ fun AssetDetailScreen(asset: AssetEntity, onBack: () -> Unit) {
                 }
                 r.note?.let { MutedText(it) }
             }
+        }
+        if (showRevalue) {
+            val newMinor = parseRupees(newValueText)
+            val bookValue = workings.value ?: 0L
+            val delta = newMinor - bookValue
+            AlertDialog(
+                onDismissRequest = { showRevalue = false },
+                title = { Text("Update value") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        DateField(
+                            label = "Valuation date",
+                            value = valuationDate,
+                            onChange = { valuationDate = it },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = newValueText,
+                            onValueChange = {
+                                newValueText = it
+                                revalueError = null
+                            },
+                            label = { Text("New market value (₹)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        MutedText("Current book value: ${workings.value?.let { formatInr(it) } ?: "Not valued"}")
+                        if (newValueText.isNotBlank()) {
+                            Text(
+                                "Gain or loss: " + (if (delta < 0L) "−" else "+") + formatInr(kotlin.math.abs(delta)),
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (delta < 0L) ExpenseRed else IncomeGreen,
+                            )
+                        }
+                        MutedText("This is not cash. No bank or cash balance changes.")
+                        revalueError?.let { Text(it, color = ExpenseRed) }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        if (newValueText.isBlank()) {
+                            revalueError = "Enter the new market value."
+                            return@TextButton
+                        }
+                        onRevalue(newMinor, valuationDate)
+                        showRevalue = false
+                    }) { Text("Save") }
+                },
+                dismissButton = { TextButton(onClick = { showRevalue = false }) { Text("Cancel") } },
+            )
         }
         AppCard {
             Text("Workings", fontWeight = FontWeight.SemiBold)

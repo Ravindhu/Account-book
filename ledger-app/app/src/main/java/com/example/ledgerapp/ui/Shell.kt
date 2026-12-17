@@ -234,6 +234,7 @@ fun AppShell(
     onSetChitInstalment: (String, Int, Long?) -> Unit,
     onSetChitStage: (String, Int, StageSave) -> Unit,
     onDeleteEntry: (EntryRow) -> Unit,
+    onRevalueAsset: (AssetEntity, LocalDate, Long) -> Unit,
     /** Saves a new entry (editingId null) or replaces the entry with that id. */
     onSaveCategoryEntry: (editingId: String?, kind: String, save: EntrySave) -> Unit,
 ) {
@@ -408,7 +409,11 @@ fun AppShell(
                     if (asset == null) {
                         ComingScreen("Asset", "This asset is no longer available.", onBack = { route = Route.Assets })
                     } else {
-                        AssetDetailScreen(asset = asset, onBack = { route = Route.Assets })
+                        AssetDetailScreen(
+                        asset = asset,
+                        onBack = { route = Route.Assets },
+                        onRevalue = { value, date -> onRevalueAsset(asset, date, value) },
+                    )
                     }
                 }
                 Route.Inventory -> InventoryScreen(

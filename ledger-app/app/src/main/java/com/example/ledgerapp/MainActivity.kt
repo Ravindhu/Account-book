@@ -1,5 +1,9 @@
 package com.example.ledgerapp
 
+import com.example.ledgerapp.data.AssetValuationEntity
+import com.example.ledgerapp.assets.REVALUED_ON_KEY
+import com.example.ledgerapp.assets.REVALUED_KEY
+import com.example.ledgerapp.assets.calcAsset
 import org.json.JSONArray
 import androidx.compose.material3.IconButton
 import androidx.compose.material.icons.filled.Settings
@@ -311,6 +315,7 @@ class MainActivity : FragmentActivity() {
                     chitStages = chitStages,
                     onSetChitStage = ::setChitStage,
                     onDeleteEntry = ::deleteEntry,
+                    onRevalueAsset = ::saveRevaluation,
                     onSaveChit = ::saveChit,
                     onEditChit = ::editChit,
                     onSetChitInstalment = ::setChitInstalment,
@@ -872,6 +877,72 @@ class MainActivity : FragmentActivity() {
     /** Every transaction that touches one account, newest first. */
     private suspend fun loadAccountTransactions(accountId: String): List<AccountTxnRow> =
         withContext(Dispatchers.IO) { database.accountDao().getAccountTransactions(accountId) }
+
+    /** Sets an asset's market value. This is not cash: no bank or cash balance changes. */
+    private fun saveRevaluation(asset: AssetEntity, date: LocalDate, newValueMinor: Long) {
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val fields = decodeAssetFields(asset.fieldsJson)
+                    val previous = calcAsset(AssetType.valueOf(asset.type), fields).value ?: 0L
+                    val delta = newValueMinor - previous
+                    if (delta == 0L) return@withContext
+                    val transactionId = UUID.randomUUID().toString()
+                    val increase = delta > 0L
+                    val amount = kotlin.math.abs(delta)
+                    database.accountDao().recordRevaluation(
+                        transaction = LedgerTransactionEntity(
+                            id = transactionId,
+                            date = date.toString(),
+                            description = "Revaluation: ${asset.name}",
+                            kind = "REVALUATION",
+                            createdAt = System.currentTimeMillis(),
+                            fxRate = null,
+                        ),
+                        postings = listOf(
+                            PostingEntity(
+                                id = UUID.randomUUID().toString(),
+                                transactionId = transactionId,
+                                accountRef = "EXTERNAL:ASSET:${asset.id}",
+                                side = if (increase) "DEBIT" else "CREDIT",
+                                amountMinor = amount,
+                                currency = "INR",
+                            ),
+                            PostingEntity(
+                                id = UUID.randomUUID().toString(),
+                                transactionId = transactionId,
+                                accountRef = "EXTERNAL:REVALUATION_RESERVE",
+                                side = if (increase) "CREDIT" else "DEBIT",
+                                amountMinor = amount,
+                                currency = "INR",
+                            ),
+                        ),
+                        asset = asset,
+                        fieldsJson = encodeAssetFields(
+                            fields + mapOf(REVALUED_KEY to newValueMinor.toString(), REVALUED_ON_KEY to date.toString()),
+                        ),
+                        valuation = AssetValuationEntity(
+                            id = UUID.randomUUID().toString(),
+                            assetId = asset.id,
+                            valuationDate = date.toString(),
+                            previousValueMinor = previous,
+                            newValueMinor = newValueMinor,
+                            deltaMinor = delta,
+                            createdAt = System.currentTimeMillis(),
+                        ),
+                    )
+                }
+                loadAccounts()
+                Toast.makeText(this@MainActivity, "Value updated.", Toast.LENGTH_SHORT).show()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not update asset value", error)
+                Toast.makeText(this@MainActivity, "The value could not be saved.", Toast.LENGTH_LONG).show()
+            } catch (error: IllegalArgumentException) {
+                Log.e(TAG, "Could not update asset value", error)
+                Toast.makeText(this@MainActivity, "The value could not be saved.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
 
     /** Deletes an entry and its photos. */
     private fun deleteEntry(entry: EntryRow) {
@@ -2314,6 +2385,7 @@ private fun AccountBookScreen(
     chitStages: List<ChitStageEntity>,
     onSetChitStage: (String, Int, StageSave) -> Unit,
     onDeleteEntry: (EntryRow) -> Unit,
+    onRevalueAsset: (AssetEntity, LocalDate, Long) -> Unit,
     onEditChit: (String, Map<String, String>) -> Unit,
     onSetChitInstalment: (String, Int, Long?) -> Unit,
     onSaveChit: (Map<String, String>) -> Unit,
@@ -2447,6 +2519,7 @@ private fun AccountBookScreen(
             chitStages = chitStages,
             onSetChitStage = onSetChitStage,
             onDeleteEntry = onDeleteEntry,
+            onRevalueAsset = onRevalueAsset,
             onEditChit = onEditChit,
             onSetChitInstalment = onSetChitInstalment,
         )
