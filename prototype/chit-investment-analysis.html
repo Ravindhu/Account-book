@@ -76,6 +76,8 @@ th, td { text-align: right; padding: 8px 10px; border-bottom: 1px solid var(--li
 th { color: var(--muted); font-weight: 500; font-size: 12px; }
 th.left, td.left { text-align: left; }
 td.num { text-align: left; color: var(--muted); width: 36px; }
+/* The stage number stays in view when a table scrolls sideways */
+.table-wrap th:first-child, .table-wrap td:first-child { position: sticky; left: 0; z-index: 1; background: var(--surface); }
 #inputs-body td:nth-child(2) input { min-width: 130px; }
 #inputs-body input[type="number"] { min-width: 100px; }
 .btns { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
@@ -121,11 +123,14 @@ tr.best td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
         <label>Number of instalments (auction stages)
           <input type="number" inputmode="numeric" min="1" max="60" data-term="instalments">
         </label>
-        <label>Months between instalments
+        <label>Default months between instalments
           <input type="number" inputmode="numeric" min="1" data-term="interval">
         </label>
         <label>Monthly minimum bid (% per month)
           <input type="number" inputmode="decimal" min="0" step="0.01" data-term="minBid">
+        </label>
+        <label>Min tick size (₹, +/− step on discount)
+          <input type="number" inputmode="numeric" min="1" step="100" data-term="tickSize">
         </label>
         <label>First auction month
           <input type="month" data-term="startMonth">
@@ -157,10 +162,11 @@ tr.best td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
             <tr>
               <th class="left">No.</th>
               <th class="left">Auction month</th>
+              <th>Gap from previous (months)</th>
               <th>Months for bid</th>
               <th>Discount (₹)</th>
+              <th>Total gain with lending</th>
               <th>Monthly amount paid (₹, optional)</th>
-              <th class="left">Finish</th>
             </tr>
           </thead>
           <tbody id="inputs-body"></tbody>
@@ -205,6 +211,7 @@ tr.best td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
             <tr>
               <th class="left">Stage</th>
               <th class="left">Auction month</th>
+              <th>Discount (₹)</th>
               <th>Net received</th>
               <th>Total paid</th>
               <th>Total gain / (loss)</th>
@@ -220,14 +227,16 @@ tr.best td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
       <h2>Assumptions</h2>
       <ul>
         <li>Net received = chit value minus the stage discount and the organiser commission (a percentage of chit value). No tax or late charges.</li>
+        <li>Bid under each discount: the monthly bid interest that the discount implies, on the money paid out after commission over the months left for bid. With a blank discount, it matches the monthly minimum bid.</li>
+        <li>Min tick size: the + and − buttons on each stage's discount move it by this amount in rupees. The calculated discount still uses the monthly minimum bid (%).</li>
         <li>Monthly amount paid (optional): type what you actually pay each month for that stage, which may be lower than the bid. Net received = monthly amount paid × instalments, and the discount is worked out from it (chit value − commission − net received). Leave it blank to use the discount.</li>
         <li>Instalment per period is net received ÷ instalments, which equals the monthly amount paid.</li>
-        <li>Instalments fall due every <span id="a-interval"></span> months, starting with stage 1. The payout arrives at the stage's period.</li>
+        <li>Instalments fall due every <span id="a-interval"></span> months by default, starting with stage 1. Each stage can set its own gap from the previous auction (for example 3, then 4, then 4); blank uses the default. The payout arrives at the stage's period.</li>
         <li>Flat model: the winner pays the instalment of their own stage every period. Period model: every period's instalment is paid.</li>
         <li>MIRR uses the dates of each instalment and the auction payout, with the borrowing and reinvestment rates above. Total gain = net received − total paid.</li>
         <li>MIRR (modified internal rate of return) is a yearly return that never has more than one answer. Instalments are discounted at the borrowing rate, the payout is compounded at the reinvestment (FD) rate, and both are taken over the full chit duration. A negative MIRR means the payout arrives early and costs more than it earns.</li>
         <li>XIRR (internal rate of return) is the yearly rate at which the dated cash flows net to zero. It shows — when more than one rate fits, because the cash flows change direction more than once.</li>
-        <li>Timing follows the instalment interval, not the calendar labels in the auction month column.</li>
+        <li>Timing follows the gaps between auctions, not the calendar labels in the auction month column.</li>
       </ul>
     </div>
   </section>
@@ -317,6 +326,7 @@ const DEFAULT = {
   model: 'period',
   discountMode: 'calc',
   minBid: 1,
+  tickSize: 10000,
   commission: 0,
   finRate: 12,
   reinvRate: 7.5,
@@ -347,6 +357,7 @@ function ensureStages() {
   S.stages.forEach((s, i) => {
     if (s.months === undefined) s.months = '';
     if (s.lendMonths === undefined) s.lendMonths = '';
+    if (s.gap === undefined) s.gap = '';
     if (s.locked === undefined) { s.locked = false; if (S.discountMode === 'calc') s.discount = ''; }
   });
 }
@@ -440,13 +451,14 @@ function refresh() {
   const n = Math.max(1, Number(S.instalments) || 1);
   if ($('#lend-period-body').children.length !== n) renderLendInputs();
   const step = Math.max(1, Number(S.interval) || 1), D = Math.max(1, chitDuration());
+  const off = offsetsOf(n, step);
   document.querySelectorAll('[data-lend-auto]').forEach(el => {
     const i = Number(el.dataset.lendAuto);
-    el.textContent = D - i * step > 0 ? 'Auto: ' + (D - i * step) + ' months' : 'None left';
+    el.textContent = D - off[i] > 0 ? 'Auto: ' + (D - off[i]) + ' months' : 'None left';
   });
   document.querySelectorAll('#lend-period-body input[data-k="lendMonths"]').forEach(el => {
     const i = Number(el.dataset.i);
-    if (document.activeElement !== el) el.placeholder = Math.max(0, D - i * step);
+    if (document.activeElement !== el) el.placeholder = Math.max(0, D - off[i]);
   });
   syncDiscountCells();
   renderChit();
@@ -458,9 +470,23 @@ function syncDiscountCells() {
   document.querySelectorAll('[data-k="discount"]').forEach((el, i) => {
     const s = S.stages[i], r = rowsNow[i];
     if (!s || !r) return;
-    el.readOnly = !!s.locked;
     if (document.activeElement === el) return; // don't overwrite while typing
     el.value = r.disc; // always the discount the analysis is using
+  });
+  // The bid as a monthly interest rate on the money the chit actually pays out: D ÷ (m × (base − D))
+  const C = Number(S.chitValue) || 0;
+  const base = C - C * ((Number(S.commission) || 0) / 100);
+  document.querySelectorAll('[data-bidrate]').forEach((el, i) => {
+    const r = rowsNow[i];
+    const den = r ? r.months * (base - r.disc) : 0;
+    const rate = r && r.months > 0 && den > 0 ? r.disc / den : null;
+    el.textContent = rate == null ? 'Bid: —' : 'Bid ' + pct(rate) + ' per month';
+  });
+  const lendNow = computeLending(computeChit());
+  document.querySelectorAll('[data-lendgain]').forEach((el, i) => {
+    const g = lendNow[i] ? lendNow[i].gain : null;
+    el.textContent = g == null ? '—' : rupee(g);
+    el.classList.toggle('neg', g != null && g < 0);
   });
   document.querySelectorAll('[data-k="override"]').forEach((el, i) => {
     const s = S.stages[i];
@@ -482,8 +508,21 @@ function monthLabel(ym, add) {
   return new Date(y, (m || 1) - 1 + add, 1).toLocaleString('en-US', { month: 'long', year: 'numeric' });
 }
 // Chit duration = months between instalments × number of instalments
+// Months between auctions: each stage can have its own gap from the previous one; blank uses the default interval
+function gapOf(i, step) {
+  const g = S.stages[i] ? Number(S.stages[i].gap) : NaN;
+  return i > 0 && isFinite(g) && g > 0 ? g : step;
+}
+// Months from the first auction to each auction
+function offsetsOf(n, step) {
+  const off = [0];
+  for (let i = 1; i < n; i++) off.push(off[i - 1] + gapOf(i, step));
+  return off;
+}
 function chitDuration() {
-  return (Number(S.interval) || 1) * (Number(S.instalments) || 1);
+  const n = Math.max(1, Number(S.instalments) || 1);
+  const step = Math.max(1, Number(S.interval) || 1);
+  return offsetsOf(n, step)[n - 1] + step;
 }
 
 let S = load() || clone(DEFAULT);
@@ -491,12 +530,15 @@ S.stages = Array.isArray(S.stages) ? S.stages : clone(DEFAULT.stages);
 S.lend = Object.assign({}, DEFAULT.lend, S.lend || {});
 S.discountMode = 'calc'; // discounts come from the monthly minimum bid; Finish locks a typed value
 if (S.finRate === undefined) S.finRate = 12;
+if (S.tickSize === undefined) S.tickSize = 10000;
 if (S.reinvRate === undefined) S.reinvRate = 7.5;
 if (!S.fdRate75) { S.reinvRate = 7.5; S.fdRate75 = true; } // FD rate kept at 7.5 for saved copies too
 // Old overrides were instalment amounts; the field now holds the amount received, so clear them once
 if (!S.receivedV1) { S.stages.forEach(st => { st.override = ''; }); S.receivedV1 = true; }
 // Saved amounts were net received; the field now holds the monthly amount paid, so clear them once
 if (!S.monthlyPaidV1) { S.stages.forEach(st => { st.override = ''; }); S.monthlyPaidV1 = true; }
+// The Finish button is removed, so no stage stays locked
+if (!S.finishRemovedV1) { S.stages.forEach(st => { st.locked = false; }); S.finishRemovedV1 = true; }
 // Months left for bid were stored as a fixed 35 for stage 1 and did not follow the instalments; make them automatic once
 if (!S.monthsAutoV1) { S.stages.forEach(st => { st.months = ''; }); S.monthsAutoV1 = true; }
 if (!S.startMonth) S.startMonth = '2026-03';
@@ -566,11 +608,19 @@ function computeChit() {
   const C = Number(S.chitValue) || 0;
   const n = Math.max(1, Number(S.instalments) || 1);
   const step = Math.max(1, Number(S.interval) || 1);
+  const off = offsetsOf(n, step);
+  // Months left for bid: a typed value applies to its stage, and each stage without one is the previous stage less the gap to the next auction
+  const monthsLeft = [];
+  S.stages.slice(0, n).forEach((s, i) => {
+    if (s.months !== '' && s.months != null) monthsLeft[i] = Math.max(0, Number(s.months) || 0);
+    else monthsLeft[i] = i === 0 ? off[n - 1] : Math.max(0, monthsLeft[i - 1] - gapOf(i, step));
+  });
   const rows = S.stages.slice(0, n).map((s, i) => {
-    // Months left for bid: automatic from the instalments and interval unless a value is typed
-    const auto = (n - (i + 1)) * step;
-    const m = (s.months === '' || s.months == null) ? auto : Math.max(0, Number(s.months) || 0);
+    const m = monthsLeft[i];
+    // Monthly minimum bid (% of chit value per month) drives the calculated discount
     const r = (Number(S.minBid) || 0) / 100;
+    // The +/- buttons move the discount by the min tick size
+    const bidStep = Math.max(1, Math.round(Number(S.tickSize) || 10000));
     // A finished (locked) stage keeps its typed discount; other stages follow the mode
     const typed = (s.discount === '' || s.discount == null) ? null : Number(s.discount);
     // The commission is also taken from the chit value before the bid is applied
@@ -583,7 +633,7 @@ function computeChit() {
     const disc = hasOverride ? C - commission - Number(s.override) * n : (typed != null ? typed : calcDisc);
     const net = C - disc - commission;
     const inst = net / n;
-    return { no: i + 1, label: monthLabel(S.startMonth, i * step), disc, discPct: C ? disc / C : 0, net, inst, override: hasOverride, months: m };
+    return { no: i + 1, label: monthLabel(S.startMonth, off[i]), disc, discPct: C ? disc / C : 0, net, inst, override: hasOverride, months: m, bidStep };
   });
   const totalInst = rows.reduce((a, r) => a + r.inst, 0);
 
@@ -592,21 +642,21 @@ function computeChit() {
     let paid = 0;
     rows.forEach((p, j) => {
       const amt = S.model === 'flat' ? rows[k].inst : p.inst;
-      cfs.push({ t: (j * step) / 12, v: -amt });
+      cfs.push({ t: off[j] / 12, v: -amt });
       paid += amt;
     });
-    cfs.push({ t: (k * step) / 12, v: r.net });
+    cfs.push({ t: off[k] / 12, v: r.net });
     r.paid = paid;
     r.gain = r.net - paid;
     r.xirr = xirr(cfs);
     r.mirr = mirr(cfs);
   });
-  return { rows, totalInst, n, step, C };
+  return { rows, totalInst, n, step, C, off };
 }
 
 // Lending model: lend each stage's net received; reinvest monthly interest; paid chit instalments from pocket
 function computeLending(base) {
-  const { rows, step } = base;
+  const { rows, off } = base;
   const r = (Number(S.lend.rate) || 0) / 1200;
   const rr = (Number(S.lend.reinvest) || 0) / 1200;
   const D = Math.max(1, chitDuration());
@@ -614,7 +664,7 @@ function computeLending(base) {
     // Lending period: typed for this stage, or automatic (chit duration less the months already passed)
     const typed = S.stages[k] ? S.stages[k].lendMonths : '';
     const manual = typed !== '' && typed != null && isFinite(Number(typed)) ? Math.max(0, Number(typed)) : null;
-    const auto = D - k * step;
+    const auto = D - off[k];
     const L = manual != null ? manual : auto;
     const valid = L > 0;
     const amt = row.net;
@@ -622,8 +672,8 @@ function computeLending(base) {
     const fv = valid ? (rr > 0 ? I * (Math.pow(1 + rr, L) - 1) / rr : I * L) : 0;
     const maturity = valid ? amt + fv : 0;
     const gain = maturity - row.paid;
-    const cfs = rows.map((p, j) => ({ t: (j * step) / 12, v: -(S.model === 'flat' ? row.inst : p.inst) }));
-    cfs.push({ t: (k * step + L) / 12, v: maturity });
+    const cfs = rows.map((p, j) => ({ t: off[j] / 12, v: -(S.model === 'flat' ? row.inst : p.inst) }));
+    cfs.push({ t: (off[k] + L) / 12, v: maturity });
     return {
       no: row.no, label: row.label, amt, L, auto, manual: manual != null, I, fv, maturity,
       paid: row.paid, gain, chitGain: row.gain, extra: fv,
@@ -637,12 +687,13 @@ function renderLendInputs() {
   const n = Math.max(1, Number(S.instalments) || 1);
   const step = Math.max(1, Number(S.interval) || 1);
   const D = Math.max(1, chitDuration());
+  const off = offsetsOf(n, step);
   $('#lend-period-body').innerHTML = S.stages.slice(0, n).map((s, i) => `
     <tr>
       <td class="left">${i + 1}</td>
-      <td class="left">${esc(monthLabel(S.startMonth, i * step))}</td>
-      <td><input type="number" inputmode="numeric" min="1" data-k="lendMonths" data-i="${i}" value="${esc(s.lendMonths)}" placeholder="${Math.max(0, D - i * step)}"></td>
-      <td class="left" data-lend-auto="${i}">${D - i * step > 0 ? 'Auto: ' + (D - i * step) + ' months' : 'None left'}</td>
+      <td class="left">${esc(monthLabel(S.startMonth, off[i]))}</td>
+      <td><input type="number" inputmode="numeric" min="1" data-k="lendMonths" data-i="${i}" value="${esc(s.lendMonths)}" placeholder="${Math.max(0, D - off[i])}"></td>
+      <td class="left" data-lend-auto="${i}">${D - off[i] > 0 ? 'Auto: ' + (D - off[i]) + ' months' : 'None left'}</td>
     </tr>`).join('');
 }
 
@@ -653,6 +704,7 @@ function renderInputs() {
   $('[data-term="interval"]').value = S.interval;
   $('[data-term="model"]').value = S.model;
   $('[data-term="minBid"]').value = S.minBid;
+  $('[data-term="tickSize"]').value = S.tickSize;
   $('[data-term="commission"]').value = S.commission ?? 0;
   $('[data-term="finRate"]').value = S.finRate;
   $('[data-term="startMonth"]').value = S.startMonth;
@@ -665,10 +717,14 @@ function renderInputs() {
     <tr>
       <td class="num">${i + 1}</td>
       <td class="left" data-label="${i}"></td>
-      <td><input type="number" inputmode="numeric" min="0" data-k="months" data-i="${i}" value="${esc(s.months)}"></td>
-      <td><input type="number" inputmode="numeric" min="0" data-k="discount" data-i="${i}" value="${esc(s.discount)}"></td>
+      <td>${i === 0 ? '—' : `<input type="number" inputmode="numeric" min="1" data-k="gap" data-i="${i}" value="${esc(s.gap)}" style="width:4.5em" placeholder="${esc(Math.max(1, Number(S.interval) || 1))}">`}</td>
+      <td><input type="number" inputmode="numeric" min="0" data-k="months" data-i="${i}" value="${esc(s.months)}" style="width:4.5em"></td>
+      <td class="nowrap"><button type="button" data-adj="${i}" data-dir="-1" aria-label="Lower discount by one month's bid">−</button>
+        <input type="number" inputmode="numeric" min="0" data-k="discount" data-i="${i}" value="${esc(s.discount)}" style="width:7.5em">
+        <button type="button" data-adj="${i}" data-dir="1" aria-label="Raise discount by one month's bid">+</button>
+        <div class="note" data-bidrate="${i}"></div></td>
+      <td data-lendgain="${i}"></td>
       <td><input type="number" inputmode="numeric" min="0" data-k="override" data-i="${i}" value="${esc(s.override)}" placeholder="auto"></td>
-      <td class="left"><button type="button" data-finish="${i}">${s.locked ? 'Unlock' : 'Finish'}</button> <span class="note">${s.locked ? 'Locked' : (s.discount === '' || s.discount == null ? 'Auto' : 'Not finished')}</span></td>
     </tr>`).join('');
   syncDiscountCells();
 }
@@ -705,13 +761,12 @@ function renderChit() {
   }).join('');
 
   const maxX = Math.max(0.0001, ...rows.map(r => r.xirr != null && r.xirr > 0 ? r.xirr : 0));
-  $('#returns-body').innerHTML = rows.map(r => {
+  $('#returns-body').innerHTML = rows.map((r, k) => {
     const isBest = best && r === best;
-    const w = r.xirr != null && r.xirr > 0 ? Math.round((r.xirr / maxX) * 90) : 0;
-    const xcell = r.xirr == null ? '—' : `<span class="bar" style="width:${w}px"></span>${pct(r.xirr)}`;
     return `<tr class="${isBest ? 'best' : ''}">
       <td class="left">${r.no}</td>
       <td class="left">${esc(r.label)}</td>
+      <td>${rupee(r.disc)}</td>
       <td>${rupee(r.net)}</td>
       <td>${rupee(r.paid)}</td>
       <td class="${r.gain < 0 ? 'neg' : ''}">${rupee(r.gain)}</td>
@@ -776,7 +831,7 @@ document.addEventListener('input', e => {
       s.discount = t.value === '' ? '' : Number(t.value);
       s.override = '';
     }
-    else if (t.dataset.k === 'months' || t.dataset.k === 'lendMonths') s[t.dataset.k] = t.value === '' ? '' : Number(t.value);
+    else if (t.dataset.k === 'months' || t.dataset.k === 'lendMonths' || t.dataset.k === 'gap') s[t.dataset.k] = t.value === '' ? '' : Number(t.value);
     else s[t.dataset.k] = (t.dataset.k === 'label' || t.dataset.k === 'override') ? t.value : (Number(t.value) || 0);
   } else {
     return;
@@ -818,22 +873,20 @@ $('#restore').addEventListener('click', () => {
   setTab();
 });
 
-// Finish locks the stage's discount (the typed value, or the shown value if nothing typed); Unlock returns it to automatic
+// +/− move a stage's discount by one month's bid amount (locked stages are fixed)
 document.addEventListener('click', e => {
-  const idx = e.target.dataset ? e.target.dataset.finish : undefined;
-  if (idx === undefined) return;
-  const s = S.stages[Number(idx)];
-  if (!s) return;
-  if (s.locked) {
-    s.locked = false;
-    s.discount = '';
-  } else {
-    if (s.discount === '' || s.discount == null) s.discount = computeChit().rows[Number(idx)].disc;
-    s.locked = true;
-  }
+  const btn = e.target.closest ? e.target.closest('[data-adj]') : null;
+  if (!btn) return;
+  const i = Number(btn.dataset.adj);
+  const s = S.stages[i];
+  const row = computeChit().rows[i];
+  if (!s || !row || s.locked) return;
+  s.discount = Math.max(0, row.disc + Number(btn.dataset.dir) * row.bidStep);
+  s.override = '';
   persist();
   renderInputs();
 });
+
 
 window.addEventListener('hashchange', setTab);
 renderInputs();
