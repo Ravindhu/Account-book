@@ -74,7 +74,6 @@ fun AssetsScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         ScreenHeader("Assets", onBack)
-        NetWorthToggle(NetWorthModules.ASSETS, "Assets in net worth")
         AppCard {
             MutedText("Net total, all assets")
             Text(formatInr(total), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)

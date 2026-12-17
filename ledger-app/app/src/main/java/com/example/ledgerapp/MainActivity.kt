@@ -3488,6 +3488,7 @@ private fun AccountSettingsView(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 24.dp, vertical = 32.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -3495,6 +3496,14 @@ private fun AccountSettingsView(
         Text("Account settings", style = MaterialTheme.typography.headlineMedium)
         NetWorthToggle(NetWorthModules.ACCOUNTS, "Bank and cash accounts in net worth")
         NetWorthToggle(NetWorthModules.SECURITY, "Security deposits in net worth")
+        Text("Net worth: what counts", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
+        NetWorthToggle(NetWorthModules.TRADING, "Portfolio (demat and holdings)")
+        NetWorthToggle(NetWorthModules.PF, "PF accounts")
+        NetWorthToggle(NetWorthModules.ASSETS, "Assets (vehicles, deposits, investments)")
+        NetWorthToggle(NetWorthModules.INVENTORY, "Gold, property and other items")
+        NetWorthToggle(NetWorthModules.BUSINESS, "Businesses")
+        NetWorthToggle(NetWorthModules.BORROWERS, "Lent and borrowed money")
+        NetWorthToggle(NetWorthModules.PLEDGES, "Pledge loans")
         OutlinedButton(
             onClick = onAddAccount,
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),

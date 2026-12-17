@@ -27,6 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.ledgerapp.assets.AssetType
 import com.example.ledgerapp.data.AccountWithBalance
+import com.example.ledgerapp.data.AccountType
 import com.example.ledgerapp.data.AssetEntity
 import com.example.ledgerapp.data.AssetPledgeInfo
 import com.example.ledgerapp.data.PledgeRepaymentEntity
@@ -618,6 +619,7 @@ fun AppShell(
                 Route.Trading -> TradingScreen(
                     holdings = holdingsOf(trades, prices.associate { it.symbol to it.priceMinor }),
                     trades = trades,
+                    dematAccounts = accounts.filter { it.account.type == AccountType.DEMAT_CASH.name },
                     onSetPrice = onSetPrice,
                     onRecordTrade = { route = Route.TradeNew },
                     onBack = { route = Route.Tabs },
@@ -864,7 +866,7 @@ fun WealthScreen(
                 "Assets" to onAssets,
                 "Inventory and real estate" to onInventory,
                 "PF (EPF, PPF, VPF)" to onPf,
-                "Trading (equity, PMS, demat)" to onTrading,
+                "Portfolio (equity and demat)" to onTrading,
                 "Business transfers" to onBusiness,
                 "Pledges" to onPledges,
                 "Borrowers and loans" to onBorrowers,

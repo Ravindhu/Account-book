@@ -67,7 +67,6 @@ fun BorrowersScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         ScreenHeader("Borrowers and loans", onBack)
-        NetWorthToggle(NetWorthModules.BORROWERS, "Lent and borrowed money in net worth")
         AppCard {
             Row(horizontalArrangement = Arrangement.SpaceBetween) {
                 Column {
