@@ -688,6 +688,7 @@ fun AppShell(
                 )
                 Route.RecurringNew -> RecurringFormScreen(
                     accounts = accounts,
+                    subCategories = subCategories,
                     onBack = { route = Route.Recurring },
                     onSave = { draft ->
                         onSaveRecurring(draft)

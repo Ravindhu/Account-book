@@ -1,5 +1,6 @@
 package com.example.ledgerapp
 
+import org.json.JSONArray
 import androidx.compose.material3.IconButton
 import androidx.compose.material.icons.filled.Settings
 import com.example.ledgerapp.data.AccountTxnRow
@@ -1388,6 +1389,7 @@ class MainActivity : FragmentActivity() {
                             endDate = draft.endDate?.toString(),
                             lastPostedDate = null,
                             createdAt = System.currentTimeMillis(),
+                            notes = draft.notes.trim(),
                         ),
                     )
                 }
@@ -1415,6 +1417,10 @@ class MainActivity : FragmentActivity() {
                             kind = rule.kind,
                             createdAt = System.currentTimeMillis(),
                             fxRate = null,
+                            fieldsJson = if (rule.notes.isBlank()) null else JSONObject()
+                                .put("values", JSONArray())
+                                .put("notes", rule.notes)
+                                .toString(),
                         ),
                         postings = listOf(
                             PostingEntity(
