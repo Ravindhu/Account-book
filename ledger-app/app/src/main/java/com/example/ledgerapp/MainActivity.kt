@@ -761,10 +761,11 @@ class MainActivity : FragmentActivity() {
                             bidPct = null,
                             assumedBid = null,
                             borrowRatePct = values["borrowRate"]?.toDoubleOrNull() ?: 12.0,
-                            reinvestRatePct = values["reinvestRate"]?.toDoubleOrNull() ?: 6.5,
+                            reinvestRatePct = values["reinvestRate"]?.toDoubleOrNull() ?: 7.5,
                             lendRatePct = values["lendRate"]?.toDoubleOrNull() ?: 18.0,
                             lendReinvestPct = values["lendReinvest"]?.toDoubleOrNull() ?: 12.0,
                             paymentModel = paymentModelFromLabel(values["model"]),
+                            tickSizeMinor = parseRupees(values["tickSize"]).takeIf { it > 0L } ?: 1_000_000L,
                             createdAt = System.currentTimeMillis(),
                             organiser = values["organiser"]?.trim()?.ifBlank { null },
                             startDate = values["startDate"]?.ifBlank { null },
@@ -799,6 +800,7 @@ class MainActivity : FragmentActivity() {
                             lendRatePct = values["lendRate"]?.toDoubleOrNull() ?: chit.lendRatePct,
                             lendReinvestPct = values["lendReinvest"]?.toDoubleOrNull() ?: chit.lendReinvestPct,
                             paymentModel = paymentModelFromLabel(values["model"]),
+                            tickSizeMinor = parseRupees(values["tickSize"]).takeIf { it > 0L } ?: chit.tickSizeMinor,
                             organiser = values["organiser"]?.trim()?.ifBlank { null },
                             startDate = values["startDate"]?.ifBlank { null },
                         ),
@@ -812,7 +814,7 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    /** Saves one auction stage: its discount (locked when [StageSave.locked]), months for the bid and instalment. */
+    /** Saves one auction stage: its discount, months for the bid, gap, monthly amount paid and lending period. */
     private fun setChitStage(chitId: String, stageNo: Int, save: StageSave) {
         lifecycleScope.launch {
             try {
@@ -823,8 +825,9 @@ class MainActivity : FragmentActivity() {
                             stageNo = stageNo,
                             discountMinor = save.discountMinor,
                             monthsForBid = save.monthsForBid,
-                            instalmentOverrideMinor = save.instalmentOverrideMinor,
-                            locked = save.locked,
+                            instalmentOverrideMinor = save.monthlyPaidMinor,
+                            gapMonths = save.gapMonths,
+                            lendMonths = save.lendMonths,
                         ),
                     )
                 }

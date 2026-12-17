@@ -182,20 +182,29 @@ data class ChitEntity(
     @ColumnInfo(defaultValue = "12.0") val lendReinvestPct: Double = 12.0,
     /** "flat" or "period" (see AuctionCalc.kt). Null means "period". */
     val paymentModel: String? = null,
+    /** Auction analysis: step for the +/- buttons on a discount, in paise. */
+    @ColumnInfo(defaultValue = "1000000") val tickSizeMinor: Long = 1_000_000L,
 )
 
-/** One auction stage of a chit. Blank fields use the automatic value. [locked] is set by Finish. */
+/**
+ * One auction stage of a chit. Blank fields use the automatic value. Only the value typed last applies.
+ * [locked] is no longer used since Finish was removed; it stays so the table schema does not change.
+ */
 @Entity(tableName = "chit_stages", primaryKeys = ["chitId", "stageNo"])
 data class ChitStageEntity(
     val chitId: String,
     val stageNo: Int,
     /** Discount at this auction, in paise. Null means calculated from the minimum bid. */
     val discountMinor: Long?,
-    /** Months left for the bid. Null means automatic from instalments and interval. */
+    /** Months left for the bid. Null means automatic from the gaps between auctions. */
     val monthsForBid: Int?,
-    /** Amount paid per period for this stage, in paise. Null means net received ÷ instalments. */
+    /** Amount paid each month for this stage, in paise. Net received = this × instalments. Null means not typed. */
     val instalmentOverrideMinor: Long?,
     @ColumnInfo(defaultValue = "0") val locked: Boolean = false,
+    /** Months from the previous auction to this one. Null means the chit's default interval. */
+    val gapMonths: Int? = null,
+    /** Lending period in months, typed. Null means the automatic period. */
+    val lendMonths: Int? = null,
 )
 
 @Entity(tableName = "pf_accounts")
@@ -934,6 +943,14 @@ fun seedDefaultSubCategories(db: SupportSQLiteDatabase) {
     }
 }
 
+val MIGRATION_17_18 = object : Migration(17, 18) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `chits` ADD COLUMN `tickSizeMinor` INTEGER NOT NULL DEFAULT 1000000")
+        db.execSQL("ALTER TABLE `chit_stages` ADD COLUMN `gapMonths` INTEGER")
+        db.execSQL("ALTER TABLE `chit_stages` ADD COLUMN `lendMonths` INTEGER")
+    }
+}
+
 val MIGRATION_16_17 = object : Migration(16, 17) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL("ALTER TABLE `chits` ADD COLUMN `borrowRatePct` REAL NOT NULL DEFAULT 12.0")
@@ -1055,7 +1072,7 @@ abstract class CustomCategoryDao {
         SubCategoryEntity::class,
         PledgePaymentEntity::class,
     ],
-    version = 17,
+    version = 18,
     exportSchema = false,
 )
 abstract class LedgerDatabase : RoomDatabase() {
@@ -1109,7 +1126,7 @@ abstract class LedgerDatabase : RoomDatabase() {
                         seedDefaultSubCategories(db)
                     }
                 })
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18)
                 .build()
         }
     }
