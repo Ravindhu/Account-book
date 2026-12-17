@@ -133,7 +133,7 @@ enum class AppTab(val label: String, val glyph: String) {
     HOME("Home", "⌂"),
     ACCOUNTS("Accounts", "▤"),
     ADD("Add", "+"),
-    MORE("More", "⋯"),
+    MORE("Wealth", "◈"),
 }
 
 val COMING_MORE = emptyList<String>()
@@ -820,7 +820,7 @@ fun MoreScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("More", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+        Text("Wealth", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
         Text("Reports", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         LinkList(
             listOf(
