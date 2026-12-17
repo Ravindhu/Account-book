@@ -133,6 +133,7 @@ enum class AppTab(val label: String, val glyph: String) {
     HOME("Home", "⌂"),
     ACCOUNTS("Accounts", "▤"),
     ADD("Add", "+"),
+    WEALTH("Wealth", "◈"),
     MORE("Wealth", "◈"),
 }
 
@@ -304,11 +305,8 @@ fun AppShell(
                     )
                     AppTab.ACCOUNTS -> accountsContent()
                     AppTab.ADD -> AddPickScreen(onPick = { kind -> route = Route.Pick(kind) })
-                    AppTab.MORE -> MoreScreen(
-                        onBreakdown = { kind -> route = Route.Breakdown(kind) },
-                        onNetWorthSummary = { route = Route.NetWorthSummary },
-                        onAssetSummary = { route = Route.AssetSummary },
-                        onYearlySummary = { route = Route.YearlySummary },
+                    AppTab.WEALTH -> WealthScreen(
+                        report = report,
                         onAssets = { route = Route.Assets },
                         onInventory = { route = Route.Inventory },
                         onPledges = { route = Route.Pledges },
@@ -317,6 +315,13 @@ fun AppShell(
                         onPf = { route = Route.Pf },
                         onTrading = { route = Route.Trading },
                         onBusiness = { route = Route.Business },
+                        onInstallments = { route = Route.Installments },
+                    )
+                    AppTab.MORE -> MoreScreen(
+                        onBreakdown = { kind -> route = Route.Breakdown(kind) },
+                        onNetWorthSummary = { route = Route.NetWorthSummary },
+                        onAssetSummary = { route = Route.AssetSummary },
+                        onYearlySummary = { route = Route.YearlySummary },
                         onRecurring = { route = Route.Recurring },
                         onBudgets = { route = Route.Budgets },
                         onObligations = { route = Route.Obligations },
@@ -326,7 +331,6 @@ fun AppShell(
                         onCategories = { route = Route.Categories },
                         onNetWorth = { route = Route.FullNetWorth },
                         onRoundup = { route = Route.Roundup },
-                        onInstallments = { route = Route.Installments },
                         onComing = { title, body -> route = Route.Coming(title, body) },
                     )
                 }
@@ -788,7 +792,8 @@ fun AppShell(
 }
 
 @Composable
-fun MoreScreen(
+fun WealthScreen(
+    report: NetWorthReport?,
     onAssets: () -> Unit,
     onInventory: () -> Unit,
     onPledges: () -> Unit,
@@ -797,21 +802,7 @@ fun MoreScreen(
     onPf: () -> Unit,
     onTrading: () -> Unit,
     onBusiness: () -> Unit,
-    onRecurring: () -> Unit,
-    onBudgets: () -> Unit,
-    onObligations: () -> Unit,
-    onReminders: () -> Unit,
-    onBackup: () -> Unit,
-    onSettings: () -> Unit,
-    onCategories: () -> Unit,
-    onNetWorth: () -> Unit,
-    onRoundup: () -> Unit,
     onInstallments: () -> Unit,
-    onComing: (String, String) -> Unit,
-    onBreakdown: (String) -> Unit,
-    onNetWorthSummary: () -> Unit,
-    onAssetSummary: () -> Unit,
-    onYearlySummary: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -821,6 +812,56 @@ fun MoreScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("Wealth", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+        AppCard {
+            Text("Net worth", fontWeight = FontWeight.SemiBold)
+            Text(
+                report?.let { formatInr(it.netWorthMinor) } ?: "–",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            MutedText("Every instrument you hold, lend, borrow or owe.")
+        }
+        LinkList(
+            listOf(
+                "Chit funds" to onChits,
+                "Assets" to onAssets,
+                "Inventory and real estate" to onInventory,
+                "PF (EPF, PPF, VPF)" to onPf,
+                "Trading (equity, PMS, demat)" to onTrading,
+                "Business transfers" to onBusiness,
+                "Pledges" to onPledges,
+                "Borrowers and loans" to onBorrowers,
+                "Installments (EMI plans)" to onInstallments,
+            ),
+        )
+    }
+}
+
+@Composable
+fun MoreScreen(
+    onBreakdown: (String) -> Unit,
+    onNetWorthSummary: () -> Unit,
+    onAssetSummary: () -> Unit,
+    onYearlySummary: () -> Unit,
+    onRecurring: () -> Unit,
+    onBudgets: () -> Unit,
+    onObligations: () -> Unit,
+    onReminders: () -> Unit,
+    onBackup: () -> Unit,
+    onSettings: () -> Unit,
+    onCategories: () -> Unit,
+    onNetWorth: () -> Unit,
+    onRoundup: () -> Unit,
+    onComing: (String, String) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("More", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
         Text("Reports", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         LinkList(
             listOf(
@@ -829,10 +870,22 @@ fun MoreScreen(
                 "Yearly summary" to onYearlySummary,
                 "Money in breakdown" to { onBreakdown("INCOME") },
                 "Money out breakdown" to { onBreakdown("EXPENSE") },
+                "Full net worth report" to onNetWorth,
+                "Roundup report" to onRoundup,
             ),
         )
         Text("Other", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        LinkList(listOf("Assets" to onAssets, "Inventory and real estate" to onInventory, "Pledges" to onPledges, "Borrowers and loans" to onBorrowers, "Chit funds" to onChits, "PF (EPF, PPF, VPF)" to onPf, "Trading" to onTrading, "Business transfers" to onBusiness, "Recurring entries" to onRecurring, "Budgets" to onBudgets, "Obligations (due dates)" to onObligations, "Reminders" to onReminders, "Backup and restore" to onBackup, "Settings" to onSettings, "Categories" to onCategories, "Full net worth report" to onNetWorth, "Roundup report" to onRoundup, "Installments (EMI plans)" to onInstallments))
+        LinkList(
+            listOf(
+                "Recurring entries" to onRecurring,
+                "Budgets" to onBudgets,
+                "Obligations (due dates)" to onObligations,
+                "Reminders" to onReminders,
+                "Backup and restore" to onBackup,
+                "Settings" to onSettings,
+                "Categories" to onCategories,
+            ),
+        )
         LinkList(
             COMING_MORE.map { title ->
                 title to { onComing(title, "This section is not in this build yet.") }
