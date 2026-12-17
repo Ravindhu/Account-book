@@ -150,6 +150,7 @@ fun fieldsFor(kind: String, category: String): List<FormField> =
 fun categoryName(externalRef: String, kind: String): String = when {
     externalRef.startsWith(CATEGORY_REF_PREFIX) -> mainCategoryOf(externalRef.removePrefix(CATEGORY_REF_PREFIX))
     kind == "INCOME" -> "Other income"
+    kind == "TRANSFER" -> "Transfer"
     else -> "Other"
 }
 
