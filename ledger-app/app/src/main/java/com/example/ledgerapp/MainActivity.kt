@@ -1,5 +1,7 @@
 package com.example.ledgerapp
 
+import com.example.ledgerapp.ui.ItemActionsDialog
+import androidx.compose.foundation.combinedClickable
 import com.example.ledgerapp.networth.NetWorthModules
 
 import com.example.ledgerapp.assets.decodeAssetFields
@@ -302,6 +304,7 @@ class MainActivity : FragmentActivity() {
                     chitInstalments = chitInstalments,
                     chitStages = chitStages,
                     onSetChitStage = ::setChitStage,
+                    onDeleteEntry = ::deleteEntry,
                     onSaveChit = ::saveChit,
                     onEditChit = ::editChit,
                     onSetChitInstalment = ::setChitInstalment,
@@ -357,6 +360,7 @@ class MainActivity : FragmentActivity() {
                     onAuthenticate = ::requireUnlock,
                     onSaveAccount = ::saveAccount,
                     onUpdateAccount = ::updateAccount,
+                    onDeleteAccount = ::deleteAccount,
                     onPostBalanceAdjustment = ::postBalanceAdjustment,
                     onLockChoice = ::setFingerprintLock,
                     onSaveCategoryEntry = ::saveCategoryEntry,
@@ -854,6 +858,43 @@ class MainActivity : FragmentActivity() {
             } catch (error: SQLException) {
                 Log.e(TAG, "Could not update instalment", error)
                 Toast.makeText(this@MainActivity, "The instalment could not be saved.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** Deletes an entry and its photos. */
+    private fun deleteEntry(entry: EntryRow) {
+        lifecycleScope.launch {
+            try {
+                val removed = withContext(Dispatchers.IO) { database.accountDao().deleteEntry(entry.id) }
+                removed.forEach { EntryPhotos.delete(this@MainActivity, entry.id, it.fileName) }
+                loadAccounts()
+                Toast.makeText(this@MainActivity, "Entry deleted.", Toast.LENGTH_SHORT).show()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not delete entry", error)
+                Toast.makeText(this@MainActivity, "The entry could not be deleted.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** Deletes an account and its opening balance, unless it has other entries. */
+    private fun deleteAccount(row: AccountWithBalance) {
+        lifecycleScope.launch {
+            try {
+                val deleted = withContext(Dispatchers.IO) { database.accountDao().deleteAccountIfUnused(row.account.id) }
+                if (deleted) {
+                    loadAccounts()
+                    Toast.makeText(this@MainActivity, "Account deleted.", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(
+                        this@MainActivity,
+                        "This account has other entries. Delete them first, then delete the account.",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not delete account", error)
+                Toast.makeText(this@MainActivity, "The account could not be deleted.", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -2232,6 +2273,7 @@ private fun AccountBookScreen(
     onAuthenticate: () -> Unit,
     onSaveAccount: (String, AccountType, Money, String?) -> Unit,
     onUpdateAccount: (AccountEntity) -> Unit,
+    onDeleteAccount: (AccountWithBalance) -> Unit,
     onPostBalanceAdjustment: (AccountWithBalance, Long) -> Unit,
     onLockChoice: (Boolean) -> Unit,
     entryAttachments: List<EntryAttachmentEntity>,
@@ -2254,6 +2296,7 @@ private fun AccountBookScreen(
     chitInstalments: List<ChitInstalmentEntity>,
     chitStages: List<ChitStageEntity>,
     onSetChitStage: (String, Int, StageSave) -> Unit,
+    onDeleteEntry: (EntryRow) -> Unit,
     onEditChit: (String, Map<String, String>) -> Unit,
     onSetChitInstalment: (String, Int, Long?) -> Unit,
     onSaveChit: (Map<String, String>) -> Unit,
@@ -2376,6 +2419,7 @@ private fun AccountBookScreen(
                     accounts = accounts,
                     onSaveAccount = onSaveAccount,
                     onUpdateAccount = onUpdateAccount,
+                    onDeleteAccount = onDeleteAccount,
                     onPostBalanceAdjustment = onPostBalanceAdjustment,
                 )
             },
@@ -2384,6 +2428,7 @@ private fun AccountBookScreen(
             chitInstalments = chitInstalments,
             chitStages = chitStages,
             onSetChitStage = onSetChitStage,
+            onDeleteEntry = onDeleteEntry,
             onEditChit = onEditChit,
             onSetChitInstalment = onSetChitInstalment,
         )
@@ -2589,16 +2634,19 @@ private fun AccountSetupScreen(
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @androidx.compose.runtime.Composable
 private fun AccountsScreen(
     accounts: List<AccountWithBalance>,
     onSaveAccount: (String, AccountType, Money, String?) -> Unit,
     onUpdateAccount: (AccountEntity) -> Unit,
+    onDeleteAccount: (AccountWithBalance) -> Unit,
     onPostBalanceAdjustment: (AccountWithBalance, Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var isAddingAccount by rememberSaveable { mutableStateOf(false) }
     var editingId by rememberSaveable { mutableStateOf<String?>(null) }
+    var actionAccount by remember { mutableStateOf<AccountWithBalance?>(null) }
     if (isAddingAccount) {
         AccountSetupScreen(onSaveAccount = { name, type, openingBalance, fxRate ->
             onSaveAccount(name, type, openingBalance, fxRate)
@@ -2624,6 +2672,15 @@ private fun AccountsScreen(
             return
         }
         editingId = null
+    }
+    actionAccount?.let { row ->
+        ItemActionsDialog(
+            title = row.account.name,
+            deleteMessage = "This account and its opening balance will be removed. Accounts that have other entries cannot be deleted.",
+            onEdit = { actionAccount = null; editingId = row.account.id },
+            onDelete = { actionAccount = null; onDeleteAccount(row) },
+            onDismiss = { actionAccount = null },
+        )
     }
     Column(
         modifier = modifier
@@ -2652,7 +2709,10 @@ private fun AccountsScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { editingId = row.account.id }
+                            .combinedClickable(
+                                onClick = { editingId = row.account.id },
+                                onLongClick = { actionAccount = row },
+                            )
                             .padding(16.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,

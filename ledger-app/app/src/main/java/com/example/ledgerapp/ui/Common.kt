@@ -1,5 +1,12 @@
 package com.example.ledgerapp.ui
 
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -94,5 +101,41 @@ fun LinkList(items: List<Pair<String, () -> Unit>>) {
                 Text("›", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+    }
+}
+
+/** Long-press menu for one entry or account: Edit, or Delete after a second confirmation. */
+@Composable
+fun ItemActionsDialog(
+    title: String,
+    deleteMessage: String,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var confirmingDelete by remember { mutableStateOf(false) }
+    if (confirmingDelete) {
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text("Delete this?") },
+            text = { Text(deleteMessage) },
+            confirmButton = { TextButton(onClick = onDelete) { Text("Delete", color = ExpenseRed) } },
+            dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        )
+    } else {
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+            text = {
+                Column {
+                    TextButton(onClick = onEdit, modifier = Modifier.fillMaxWidth()) { Text("Edit") }
+                    TextButton(onClick = { confirmingDelete = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Delete", color = ExpenseRed)
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        )
     }
 }

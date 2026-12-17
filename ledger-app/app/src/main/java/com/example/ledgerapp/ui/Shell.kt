@@ -231,6 +231,7 @@ fun AppShell(
     onEditChit: (String, Map<String, String>) -> Unit,
     onSetChitInstalment: (String, Int, Long?) -> Unit,
     onSetChitStage: (String, Int, StageSave) -> Unit,
+    onDeleteEntry: (EntryRow) -> Unit,
     /** Saves a new entry (editingId null) or replaces the entry with that id. */
     onSaveCategoryEntry: (editingId: String?, kind: String, save: EntrySave) -> Unit,
 ) {
@@ -296,6 +297,7 @@ fun AppShell(
                         dueCount = dueItems(recurring, LocalDate.now()).size,
                         onReviewDue = { route = Route.Recurring },
                         onOpenEntry = { entry -> route = Route.EditEntry(entry, Route.Tabs) },
+                        onDeleteEntry = onDeleteEntry,
                         chitLine = chitHomeLine,
                         onOpenChits = { route = Route.Chits },
                     )
@@ -341,6 +343,7 @@ fun AppShell(
                     period = period,
                     onBack = { route = Route.Breakdown(current.kind) },
                     onOpenEntry = { entry -> route = Route.EditEntry(entry, current) },
+                    onDeleteEntry = onDeleteEntry,
                 )
                 is Route.Pick -> CategoryPickScreen(
                     kind = current.kind,

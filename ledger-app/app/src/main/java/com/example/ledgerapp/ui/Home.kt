@@ -1,5 +1,11 @@
 package com.example.ledgerapp.ui
 
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.clickable
@@ -63,6 +69,7 @@ fun HomeContent(
     dueCount: Int = 0,
     onReviewDue: () -> Unit = {},
     onOpenEntry: (EntryRow) -> Unit = {},
+    onDeleteEntry: (EntryRow) -> Unit = {},
     /** One line about the best chit stage, or null when there are no chits. */
     chitLine: String? = null,
     onOpenChits: () -> Unit = {},
@@ -130,20 +137,31 @@ fun HomeContent(
         )
         AppCard {
             Text("Recent entries", fontWeight = FontWeight.SemiBold)
+            var actionEntry by remember { mutableStateOf<EntryRow?>(null) }
             if (inPeriod.isEmpty()) MutedText("No entries in this period.")
-            inPeriod.take(5).forEach { row -> EntryLine(row) { onOpenEntry(row) } }
+            inPeriod.take(5).forEach { row -> EntryLine(row, onClick = { onOpenEntry(row) }, onLongClick = { actionEntry = row }) }
+            actionEntry?.let { entry ->
+                ItemActionsDialog(
+                    title = entry.description.substringBefore(" · "),
+                    deleteMessage = "This entry will be removed from your books. This cannot be undone.",
+                    onEdit = { actionEntry = null; onOpenEntry(entry) },
+                    onDelete = { actionEntry = null; onDeleteEntry(entry) },
+                    onDismiss = { actionEntry = null },
+                )
+            }
         }
     }
 }
 
-/** One entry in a list. A tap opens it for editing when [onClick] is given. */
+/** One entry in a list. A tap opens it for editing; a long press opens the Edit or Delete menu. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun EntryLine(row: EntryRow, onClick: (() -> Unit)? = null) {
+fun EntryLine(row: EntryRow, onClick: (() -> Unit)? = null, onLongClick: (() -> Unit)? = null) {
     val isIncome = row.kind == "INCOME"
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .then(if (onClick != null || onLongClick != null) Modifier.combinedClickable(onClick = onClick ?: {}, onLongClick = onLongClick) else Modifier)
             .padding(vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {

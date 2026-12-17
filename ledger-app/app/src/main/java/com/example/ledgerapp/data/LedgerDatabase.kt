@@ -403,6 +403,49 @@ abstract class AccountDao {
     @Query("DELETE FROM entry_attachments WHERE id = :attachmentId")
     protected abstract suspend fun deleteAttachmentRow(attachmentId: String)
 
+    @Query("SELECT * FROM entry_attachments WHERE transactionId = :transactionId")
+    protected abstract suspend fun attachmentsOfTransaction(transactionId: String): List<EntryAttachmentEntity>
+
+    /** Deletes an entry with its postings and photo records. Returns the removed photos so their files can go too. */
+    @Transaction
+    open suspend fun deleteEntry(transactionId: String): List<EntryAttachmentEntity> {
+        val attachments = attachmentsOfTransaction(transactionId)
+        deletePostingsOf(transactionId)
+        attachments.forEach { deleteAttachmentRow(it.id) }
+        deleteTransactionRow(transactionId)
+        return attachments
+    }
+
+    @Query(
+        "SELECT COUNT(DISTINCT transactionId) FROM postings WHERE accountRef = 'ACCOUNT:' || :accountId " +
+            "AND transactionId NOT IN (SELECT transactionId FROM postings WHERE accountRef = 'EXTERNAL:OPENING_BALANCE')",
+    )
+    protected abstract suspend fun countEntriesBesidesOpening(accountId: String): Int
+
+    @Query(
+        "SELECT DISTINCT transactionId FROM postings WHERE accountRef = 'ACCOUNT:' || :accountId " +
+            "AND transactionId IN (SELECT transactionId FROM postings WHERE accountRef = 'EXTERNAL:OPENING_BALANCE')",
+    )
+    protected abstract suspend fun openingTransactionIdsOf(accountId: String): List<String>
+
+    @Query("DELETE FROM accounts WHERE id = :accountId")
+    protected abstract suspend fun deleteAccountRow(accountId: String)
+
+    /**
+     * Deletes an account together with its opening balance. Returns false, and changes nothing,
+     * when the account has any other entry, because deleting a transfer would change another account too.
+     */
+    @Transaction
+    open suspend fun deleteAccountIfUnused(accountId: String): Boolean {
+        if (countEntriesBesidesOpening(accountId) > 0) return false
+        openingTransactionIdsOf(accountId).forEach { id ->
+            deletePostingsOf(id)
+            deleteTransactionRow(id)
+        }
+        deleteAccountRow(accountId)
+        return true
+    }
+
     @Query("SELECT * FROM entry_attachments ORDER BY createdAt")
     abstract suspend fun getAllAttachments(): List<EntryAttachmentEntity>
 
