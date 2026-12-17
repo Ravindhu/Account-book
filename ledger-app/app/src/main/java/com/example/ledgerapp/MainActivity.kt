@@ -167,6 +167,7 @@ import com.example.ledgerapp.borrowers.repaymentOutstanding
 import com.example.ledgerapp.assets.parseRupees
 
 import com.example.ledgerapp.inventory.InventoryKind
+import com.example.ledgerapp.inventory.calcInventory
 import com.example.ledgerapp.assets.encodeAssetFields as encodeFields
 import com.example.ledgerapp.assets.AssetType
 import com.example.ledgerapp.assets.encodeAssetFields
@@ -379,6 +380,7 @@ class MainActivity : FragmentActivity() {
                         onCancelRestore = ::cancelRestore,
                     ),
                     onSaveInventory = ::saveInventory,
+                    onLinkInventoryPurchase = ::linkInventoryPurchase,
                     onSavePledge = ::savePledge,
                     onAuthenticate = ::requireUnlock,
                     onSaveAccount = ::saveAccount,
@@ -645,24 +647,41 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    private fun saveInventory(kind: InventoryKind, name: String, values: Map<String, String>) {
+    /** Adds an item. When it has a cost and a paying account, the money leaves that account. */
+    private fun saveInventory(kind: InventoryKind, name: String, values: Map<String, String>, paidFromAccountId: String?) {
         lifecycleScope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    database.inventoryDao().insert(
-                        InventoryEntity(
-                            id = UUID.randomUUID().toString(),
-                            kind = kind.name,
-                            name = name,
-                            fieldsJson = encodeFields(values),
-                            createdAt = System.currentTimeMillis(),
-                        ),
+                    val item = InventoryEntity(
+                        id = UUID.randomUUID().toString(),
+                        kind = kind.name,
+                        name = name,
+                        fieldsJson = encodeFields(values),
+                        createdAt = System.currentTimeMillis(),
                     )
+                    val cost = calcInventory(item).cost
+                    val linkedAccount = paidFromAccountId?.takeIf { cost > 0L }
+                    if (linkedAccount == null) {
+                        database.inventoryDao().insert(item)
+                    } else {
+                        val transactionId = UUID.randomUUID().toString()
+                        database.accountDao().recordInventoryPurchase(
+                            item = item.copy(paidFromAccountId = linkedAccount),
+                            transaction = pledgeTransaction(transactionId, LocalDate.now(), "Bought: $name", "WEALTH_PURCHASE"),
+                            postings = listOf(
+                                pledgePosting(transactionId, "EXTERNAL:ITEM:${item.id}", "DEBIT", cost),
+                                pledgePosting(transactionId, "ACCOUNT:$linkedAccount", "CREDIT", cost),
+                            ),
+                        )
+                    }
                 }
                 loadAccounts()
             } catch (error: SQLException) {
                 Log.e(TAG, "Could not save inventory item", error)
                 Toast.makeText(this@MainActivity, "The item could not be saved. Check device storage.", Toast.LENGTH_LONG).show()
+            } catch (error: IllegalArgumentException) {
+                Log.e(TAG, "Could not save inventory item", error)
+                Toast.makeText(this@MainActivity, "The item could not be saved.", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -1054,6 +1073,37 @@ class MainActivity : FragmentActivity() {
             } catch (error: IllegalArgumentException) {
                 Log.e(TAG, "Could not link asset", error)
                 Toast.makeText(this@MainActivity, "This asset cannot be linked.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** Records the paying account for an item added before that was kept. The money leaves the account, dated when the item was added. */
+    private fun linkInventoryPurchase(item: InventoryEntity, accountId: String) {
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val cost = calcInventory(item).cost
+                    require(cost > 0L)
+                    val transactionId = UUID.randomUUID().toString()
+                    val date = java.time.Instant.ofEpochMilli(item.createdAt).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+                    database.accountDao().linkInventoryPurchase(
+                        itemId = item.id,
+                        accountId = accountId,
+                        transaction = pledgeTransaction(transactionId, date, "Bought: ${item.name}", "WEALTH_PURCHASE"),
+                        postings = listOf(
+                            pledgePosting(transactionId, "EXTERNAL:ITEM:${item.id}", "DEBIT", cost),
+                            pledgePosting(transactionId, "ACCOUNT:$accountId", "CREDIT", cost),
+                        ),
+                    )
+                }
+                loadAccounts()
+                Toast.makeText(this@MainActivity, "Paying account recorded.", Toast.LENGTH_SHORT).show()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not link item", error)
+                Toast.makeText(this@MainActivity, "The paying account could not be saved.", Toast.LENGTH_LONG).show()
+            } catch (error: IllegalArgumentException) {
+                Log.e(TAG, "Could not link item", error)
+                Toast.makeText(this@MainActivity, "This item cannot be linked.", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -2558,7 +2608,8 @@ private fun AccountBookScreen(
     inventory: List<InventoryEntity>,
     pledges: List<PledgeEntity>,
     pledgePayments: List<PledgePaymentEntity>,
-    onSaveInventory: (InventoryKind, String, Map<String, String>) -> Unit,
+    onSaveInventory: (InventoryKind, String, Map<String, String>, String?) -> Unit,
+    onLinkInventoryPurchase: (InventoryEntity, String) -> Unit,
     onSavePledge: (String, Map<String, String>) -> Unit,
     borrowers: List<BorrowerEntity>,
     loans: List<LoanEntity>,
@@ -2649,6 +2700,7 @@ private fun AccountBookScreen(
             pledges = pledges,
             pledgePayments = pledgePayments,
             onSaveInventory = onSaveInventory,
+            onLinkInventoryPurchase = onLinkInventoryPurchase,
             onSavePledge = onSavePledge,
             borrowers = borrowers,
             loans = loans,

@@ -230,7 +230,8 @@ fun AppShell(
     onSetTheme: (ThemeMode) -> Unit,
     onMarkChitPaid: (String) -> Unit,
     onRecordPrize: (String, Map<String, String>) -> Unit,
-    onSaveInventory: (InventoryKind, String, Map<String, String>) -> Unit,
+    onSaveInventory: (InventoryKind, String, Map<String, String>, String?) -> Unit,
+    onLinkInventoryPurchase: (InventoryEntity, String) -> Unit,
     onSavePledge: (String, Map<String, String>) -> Unit,
     entryAttachments: List<EntryAttachmentEntity>,
     chitInstalments: List<ChitInstalmentEntity>,
@@ -442,9 +443,10 @@ fun AppShell(
                 )
                 is Route.InvNew -> InventoryFormScreen(
                     kind = current.kind,
+                    accounts = accounts,
                     onBack = { route = Route.Inventory },
-                    onSave = { name, values ->
-                        onSaveInventory(current.kind, name, values)
+                    onSave = { name, values, paidFromId ->
+                        onSaveInventory(current.kind, name, values, paidFromId)
                         route = Route.Inventory
                     },
                 )
@@ -453,7 +455,14 @@ fun AppShell(
                     if (item == null) {
                         ComingScreen("Item", "This item is no longer available.", onBack = { route = Route.Inventory })
                     } else {
-                        InventoryDetailScreen(item = item, pledges = pledges, pledgePayments = pledgePayments, onBack = { route = Route.Inventory })
+                        InventoryDetailScreen(
+                            item = item,
+                            pledges = pledges,
+                            pledgePayments = pledgePayments,
+                            accounts = accounts,
+                            onLinkPaidFrom = { accountId -> onLinkInventoryPurchase(item, accountId) },
+                            onBack = { route = Route.Inventory },
+                        )
                     }
                 }
                 Route.Pledges -> PledgesScreen(

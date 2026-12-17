@@ -31,6 +31,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.ledgerapp.data.InventoryEntity
+import com.example.ledgerapp.data.AccountWithBalance
+import com.example.ledgerapp.data.AccountType
+import com.example.ledgerapp.assets.encodeAssetFields
 import com.example.ledgerapp.data.PledgeEntity
 import com.example.ledgerapp.data.PledgePaymentEntity
 import com.example.ledgerapp.assets.decodeAssetFields
@@ -94,11 +97,19 @@ fun InventoryScreen(
 @Composable
 fun InventoryFormScreen(
     kind: InventoryKind,
+    accounts: List<AccountWithBalance>,
     onBack: () -> Unit,
-    onSave: (name: String, values: Map<String, String>) -> Unit,
+    onSave: (name: String, values: Map<String, String>, paidFromAccountId: String?) -> Unit,
 ) {
     val values = remember(kind) { mutableStateMapOf<String, String>() }
     var error by remember { mutableStateOf<String?>(null) }
+    var paidFromId by remember(kind) { mutableStateOf("") }
+    val cost = calcInventory(
+        InventoryEntity(id = "", kind = kind.name, name = "", fieldsJson = encodeAssetFields(values.toMap()), createdAt = 0L),
+    ).cost
+    val liquidAccounts = accounts.filter {
+        it.account.type != AccountType.SECURITY_DEPOSIT.name && it.account.type != AccountType.DEMAT_CASH.name
+    }
 
     Column(
         modifier = Modifier
@@ -122,6 +133,15 @@ fun InventoryFormScreen(
                 MutedText("Real estate never gets an automatic value. You enter one.")
             }
         }
+        if (cost > 0L) {
+            AppCard {
+                MutedText("Paid from. The money leaves this account when the item is added.")
+                AccountChoice(liquidAccounts, paidFromId) {
+                    paidFromId = it
+                    error = null
+                }
+            }
+        }
         error?.let { Text(it, color = ExpenseRed) }
         Button(
             onClick = {
@@ -130,7 +150,11 @@ fun InventoryFormScreen(
                     error = "Enter a name."
                     return@Button
                 }
-                onSave(name, values.toMap())
+                if (cost > 0L && paidFromId.isBlank()) {
+                    error = "Choose the account this was paid from."
+                    return@Button
+                }
+                onSave(name, values.toMap(), paidFromId.takeIf { cost > 0L })
             },
             modifier = Modifier.fillMaxWidth(),
             colors = ButtonDefaults.buttonColors(containerColor = Teal),
@@ -145,6 +169,8 @@ fun InventoryDetailScreen(
     item: InventoryEntity,
     pledges: List<PledgeEntity>,
     pledgePayments: List<PledgePaymentEntity>,
+    accounts: List<AccountWithBalance> = emptyList(),
+    onLinkPaidFrom: (String) -> Unit = {},
     onBack: () -> Unit,
 ) {
     val row = calcInventory(item)
@@ -159,6 +185,14 @@ fun InventoryDetailScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         ScreenHeader(row.name, onBack)
+        if (row.cost > 0L) {
+            PaidFromSection(
+                cost = row.cost,
+                paidFromName = accounts.firstOrNull { it.account.id == item.paidFromAccountId }?.account?.name,
+                accounts = accounts,
+                onLink = onLinkPaidFrom,
+            )
+        }
         AppCard {
             MutedText("${row.kindLabel} · ${row.detail}")
             Text(row.value?.let { formatInr(it) } ?: "Not valued", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)

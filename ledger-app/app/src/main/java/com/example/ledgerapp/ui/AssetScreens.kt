@@ -656,7 +656,7 @@ fun AssetDetailScreen(
 
 /** A row of account chips; the selected one is highlighted. */
 @Composable
-private fun AccountChoice(accounts: List<AccountWithBalance>, selectedId: String, onSelect: (String) -> Unit) {
+fun AccountChoice(accounts: List<AccountWithBalance>, selectedId: String, onSelect: (String) -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -668,6 +668,57 @@ private fun AccountChoice(accounts: List<AccountWithBalance>, selectedId: String
                 label = { Text(row.account.name) },
             )
         }
+    }
+}
+
+/**
+ * Shows the account an item was paid from. Items added before that was kept get a one-time
+ * "record paying account" step, which takes the cost out of that account, dated when the item was added.
+ */
+@Composable
+fun PaidFromSection(cost: Long, paidFromName: String?, accounts: List<AccountWithBalance>, onLink: (String) -> Unit) {
+    var showLink by remember { mutableStateOf(false) }
+    var linkAccountId by remember { mutableStateOf("") }
+    val liquidAccounts = accounts.filter {
+        it.account.type != AccountType.SECURITY_DEPOSIT.name && it.account.type != AccountType.DEMAT_CASH.name
+    }
+    AppCard {
+        if (paidFromName != null) {
+            Row(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Paid from")
+                Text(paidFromName, fontWeight = FontWeight.SemiBold)
+            }
+        } else {
+            MutedText("Paid from: not recorded yet. Recording it takes the cost out of that account's balance.")
+            OutlinedButton(
+                onClick = {
+                    linkAccountId = liquidAccounts.firstOrNull()?.account?.id ?: ""
+                    showLink = true
+                },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = cost > 0L,
+            ) { Text("Record paying account") }
+        }
+    }
+    if (showLink) {
+        AlertDialog(
+            onDismissRequest = { showLink = false },
+            title = { Text("Record paying account") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    AccountChoice(liquidAccounts, linkAccountId) { linkAccountId = it }
+                    MutedText("This takes ${formatInr(cost)} out of the chosen account, dated when the item was added.")
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (linkAccountId.isBlank()) return@TextButton
+                    onLink(linkAccountId)
+                    showLink = false
+                }) { Text("Record") }
+            },
+            dismissButton = { TextButton(onClick = { showLink = false }) { Text("Cancel") } },
+        )
     }
 }
 
