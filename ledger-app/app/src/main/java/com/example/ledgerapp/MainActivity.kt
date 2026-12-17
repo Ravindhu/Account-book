@@ -191,6 +191,7 @@ class MainActivity : FragmentActivity() {
     private val entryAttachments = mutableStateListOf<EntryAttachmentEntity>()
     private val assets = mutableStateListOf<AssetEntity>()
     private val assetPledges = mutableStateListOf<AssetPledgeInfo>()
+    private val pledgeRepayments = mutableStateListOf<PledgeRepaymentEntity>()
     private val inventory = mutableStateListOf<InventoryEntity>()
     private val pledges = mutableStateListOf<PledgeEntity>()
     private val pledgePayments = mutableStateListOf<PledgePaymentEntity>()
@@ -323,6 +324,7 @@ class MainActivity : FragmentActivity() {
                     onDeleteEntry = ::deleteEntry,
                     onRevalueAsset = ::saveRevaluation,
                     assetPledges = assetPledges,
+                    pledgeRepayments = pledgeRepayments,
                     onPledgeAsset = ::pledgeAsset,
                     onRepayPledge = ::repayPledge,
                     onSaveChit = ::saveChit,
@@ -2044,6 +2046,9 @@ class MainActivity : FragmentActivity() {
             val loadedAssetPledges = withContext(Dispatchers.IO) { database.accountDao().getAssetPledges() }
             assetPledges.clear()
             assetPledges.addAll(loadedAssetPledges)
+            val loadedRepayments = withContext(Dispatchers.IO) { database.accountDao().getPledgeRepayments() }
+            pledgeRepayments.clear()
+            pledgeRepayments.addAll(loadedRepayments)
             val loadedInventory = withContext(Dispatchers.IO) { database.inventoryDao().getAll() }
             val loadedPledges = withContext(Dispatchers.IO) { database.pledgeDao().getAll() }
             val loadedPledgePayments = withContext(Dispatchers.IO) { database.pledgePaymentDao().getAll() }
@@ -2521,6 +2526,7 @@ private fun AccountBookScreen(
     onDeleteEntry: (EntryRow) -> Unit,
     onRevalueAsset: (AssetEntity, LocalDate, Long) -> Unit,
     assetPledges: List<AssetPledgeInfo>,
+    pledgeRepayments: List<PledgeRepaymentEntity>,
     onPledgeAsset: (AssetEntity, AssetPledgeDraft) -> Unit,
     onRepayPledge: (AssetPledgeInfo, PledgeRepaymentDraft) -> Unit,
     onEditChit: (String, Map<String, String>) -> Unit,
@@ -2658,6 +2664,7 @@ private fun AccountBookScreen(
             onDeleteEntry = onDeleteEntry,
             onRevalueAsset = onRevalueAsset,
             assetPledges = assetPledges,
+            pledgeRepayments = pledgeRepayments,
             onPledgeAsset = onPledgeAsset,
             onRepayPledge = onRepayPledge,
             onEditChit = onEditChit,

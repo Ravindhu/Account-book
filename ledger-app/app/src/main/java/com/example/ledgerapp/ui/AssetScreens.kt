@@ -8,6 +8,8 @@ import com.example.ledgerapp.assets.repaymentProblem
 import com.example.ledgerapp.data.AccountType
 import com.example.ledgerapp.data.AccountWithBalance
 import com.example.ledgerapp.data.AssetPledgeInfo
+import com.example.ledgerapp.data.PledgeRepaymentEntity
+import com.example.ledgerapp.assets.accruedInterestEstimate
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.AlertDialog
 import com.example.ledgerapp.networth.NetWorthModules
@@ -247,6 +249,7 @@ fun AssetDetailScreen(
     onBack: () -> Unit,
     onRevalue: (Long, LocalDate) -> Unit,
     pledge: AssetPledgeInfo? = null,
+    repayments: List<PledgeRepaymentEntity> = emptyList(),
     accounts: List<AccountWithBalance> = emptyList(),
     onPledge: (AssetPledgeDraft) -> Unit = {},
     onRepay: (PledgeRepaymentDraft) -> Unit = {},
@@ -335,6 +338,24 @@ fun AssetDetailScreen(
                 Row(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("Started")
                     Text(loan.startDate)
+                }
+                val paidTill = repayments.maxOfOrNull { java.time.LocalDate.parse(it.repaymentDate) }
+                    ?: java.time.LocalDate.parse(loan.startDate)
+                val accrued = accruedInterestEstimate(loan.outstandingMinor, loan.ratePct, paidTill, LocalDate.now())
+                Row(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Interest built up (estimate)")
+                    Text(formatInr(accrued))
+                }
+                MutedText("Estimate since $paidTill. Booked only when you record a repayment.")
+                val myRepayments = repayments.filter { it.pledgeId == loan.id }
+                if (myRepayments.isNotEmpty()) {
+                    Text("Repayments", fontWeight = FontWeight.SemiBold)
+                    myRepayments.forEach { r ->
+                        Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("${r.repaymentDate}  ·  interest ${formatInr(r.interestMinor)}")
+                            Text(formatInr(r.principalMinor))
+                        }
+                    }
                 }
                 MutedText("The asset is free again once the loan is fully repaid.")
                 Button(
@@ -470,7 +491,8 @@ fun AssetDetailScreen(
                             interestMinor = parseRupees(interestText),
                             accountId = repayAccountId,
                         )
-                        val problem = repaymentProblem(draft, pledge.outstandingMinor)
+                        val balance = liquidAccounts.firstOrNull { it.account.id == repayAccountId }?.balanceMinor ?: 0L
+                        val problem = repaymentProblem(draft, pledge.outstandingMinor, balance)
                         if (problem != null) {
                             repayError = problem
                             return@TextButton

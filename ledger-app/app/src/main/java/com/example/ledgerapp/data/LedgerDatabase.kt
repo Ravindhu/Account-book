@@ -523,6 +523,9 @@ abstract class AccountDao {
     )
     abstract suspend fun getAssetPledges(): List<AssetPledgeInfo>
 
+    @Query("SELECT * FROM asset_pledge_repayments ORDER BY repaymentDate DESC, createdAt DESC")
+    abstract suspend fun getPledgeRepayments(): List<PledgeRepaymentEntity>
+
     /**
      * Books a pledge loan: the asset becomes PLEDGED and points at the loan. The money and fee postings
      * are written in the same transaction, so a failure leaves nothing half-done.

@@ -29,6 +29,7 @@ import com.example.ledgerapp.assets.AssetType
 import com.example.ledgerapp.data.AccountWithBalance
 import com.example.ledgerapp.data.AssetEntity
 import com.example.ledgerapp.data.AssetPledgeInfo
+import com.example.ledgerapp.data.PledgeRepaymentEntity
 import com.example.ledgerapp.assets.AssetPledgeDraft
 import com.example.ledgerapp.assets.PledgeRepaymentDraft
 import com.example.ledgerapp.data.ChitEntity
@@ -239,6 +240,7 @@ fun AppShell(
     onDeleteEntry: (EntryRow) -> Unit,
     onRevalueAsset: (AssetEntity, LocalDate, Long) -> Unit,
     assetPledges: List<AssetPledgeInfo>,
+    pledgeRepayments: List<PledgeRepaymentEntity>,
     onPledgeAsset: (AssetEntity, AssetPledgeDraft) -> Unit,
     onRepayPledge: (AssetPledgeInfo, PledgeRepaymentDraft) -> Unit,
     /** Saves a new entry (editingId null) or replaces the entry with that id. */
@@ -420,6 +422,7 @@ fun AppShell(
                         onBack = { route = Route.Assets },
                         onRevalue = { value, date -> onRevalueAsset(asset, date, value) },
                         pledge = assetPledges.firstOrNull { it.id == asset.pledgedLoanId },
+                        repayments = pledgeRepayments.filter { r -> assetPledges.any { it.assetId == asset.id && it.id == r.pledgeId } },
                         accounts = accounts,
                         onPledge = { draft -> onPledgeAsset(asset, draft) },
                         onRepay = { draft -> assetPledges.firstOrNull { it.id == asset.pledgedLoanId }?.let { onRepayPledge(it, draft) } },
