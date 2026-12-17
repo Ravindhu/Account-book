@@ -1498,7 +1498,6 @@ class MainActivity : FragmentActivity() {
                     val cashMinor = if (isSell) gross - chargesMinor else gross + chargesMinor
                     val date = values["date"].orEmpty().ifBlank { LocalDate.now().toString() }
                     val symbol = values["symbol"].orEmpty().trim()
-                    val category = if (isSell) "Investment sale" else "Investments"
                     if (cashMinor <= 0L) throw SQLException("Trade cash value must be positive")
 
                     database.tradeDao().insert(
@@ -1515,13 +1514,12 @@ class MainActivity : FragmentActivity() {
                         ),
                     )
                     val transactionId = UUID.randomUUID().toString()
-                    val kind = if (isSell) "INCOME" else "EXPENSE"
-                    database.accountDao().addIncomeOrExpense(
+                    database.accountDao().recordWealthTransfer(
                         transaction = LedgerTransactionEntity(
                             id = transactionId,
                             date = date,
                             description = "${if (isSell) "Sell" else "Buy"} $quantity x $symbol",
-                            kind = kind,
+                            kind = "WEALTH_TRANSFER",
                             createdAt = System.currentTimeMillis(),
                             fxRate = null,
                         ),
@@ -1537,7 +1535,7 @@ class MainActivity : FragmentActivity() {
                             PostingEntity(
                                 id = UUID.randomUUID().toString(),
                                 transactionId = transactionId,
-                                accountRef = CATEGORY_REF_PREFIX + category,
+                                accountRef = "EXTERNAL:HOLDINGS:$symbol",
                                 side = if (isSell) "CREDIT" else "DEBIT",
                                 amountMinor = cashMinor,
                                 currency = "INR",

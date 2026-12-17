@@ -866,7 +866,7 @@ fun WealthScreen(
                 "Business transfers" to onBusiness,
                 "Pledges" to onPledges,
                 "Borrowers and loans" to onBorrowers,
-                "Installments (EMI plans)" to onInstallments,
+                "EMI plans" to onInstallments,
             ),
         )
     }

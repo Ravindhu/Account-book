@@ -631,6 +631,19 @@ abstract class AccountDao {
         updateLoanRow(loan)
     }
 
+    /** Moves money between an account and a holding, such as a trade. This is not income or expense. */
+    @Transaction
+    open suspend fun recordWealthTransfer(transaction: LedgerTransactionEntity, postings: List<PostingEntity>) {
+        require(transaction.kind == "WEALTH_TRANSFER")
+        require(transaction.description.isNotBlank())
+        require(postings.size == 2)
+        require(postings.all { it.transactionId == transaction.id && it.amountMinor > 0 })
+        require(postings.map { it.side }.toSet() == setOf("DEBIT", "CREDIT"))
+        require(postings.count { it.accountRef.startsWith("ACCOUNT:") } == 1)
+        insertTransaction(transaction)
+        insertPostings(postings)
+    }
+
     @Query("SELECT status FROM assets WHERE id = :assetId")
     protected abstract suspend fun assetStatusOf(assetId: String): String?
 
