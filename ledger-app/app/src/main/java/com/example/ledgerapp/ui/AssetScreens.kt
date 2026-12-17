@@ -675,7 +675,14 @@ fun AccountChoice(accounts: List<AccountWithBalance>, selectedId: String, onSele
  * "record paying account" step, which takes the cost out of that account, dated when the item was added.
  */
 @Composable
-fun PaidFromSection(cost: Long, paidFromName: String?, accounts: List<AccountWithBalance>, onLink: (String) -> Unit) {
+fun PaidFromSection(
+    cost: Long,
+    paidFromName: String?,
+    accounts: List<AccountWithBalance>,
+    onLink: (String) -> Unit,
+    /** True for money that comes in, such as a loan, rather than money that goes out. */
+    incoming: Boolean = false,
+) {
     var showLink by remember { mutableStateOf(false) }
     var linkAccountId by remember { mutableStateOf("") }
     val liquidAccounts = accounts.filter {
@@ -688,7 +695,10 @@ fun PaidFromSection(cost: Long, paidFromName: String?, accounts: List<AccountWit
                 Text(paidFromName, fontWeight = FontWeight.SemiBold)
             }
         } else {
-            MutedText("Paid from: not recorded yet. Recording it takes the cost out of that account's balance.")
+            MutedText(
+                if (incoming) "Paid into: not recorded yet. Recording it adds the loan to that account's balance."
+                else "Paid from: not recorded yet. Recording it takes the cost out of that account's balance.",
+            )
             OutlinedButton(
                 onClick = {
                     linkAccountId = liquidAccounts.firstOrNull()?.account?.id ?: ""
@@ -706,7 +716,10 @@ fun PaidFromSection(cost: Long, paidFromName: String?, accounts: List<AccountWit
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     AccountChoice(liquidAccounts, linkAccountId) { linkAccountId = it }
-                    MutedText("This takes ${formatInr(cost)} out of the chosen account, dated when the item was added.")
+                    MutedText(
+                        if (incoming) "This adds ${formatInr(cost)} to the chosen account, dated when the loan started."
+                        else "This takes ${formatInr(cost)} out of the chosen account, dated when the item was added.",
+                    )
                 }
             },
             confirmButton = {

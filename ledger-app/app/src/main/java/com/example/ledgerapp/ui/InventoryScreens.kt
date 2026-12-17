@@ -235,8 +235,10 @@ fun PledgesScreen(
     items: List<InventoryEntity>,
     pledges: List<PledgeEntity>,
     pledgePayments: List<PledgePaymentEntity>,
+    accounts: List<AccountWithBalance>,
     onNew: () -> Unit,
     onRelease: (PledgeEntity) -> Unit,
+    onLinkPaidFrom: (PledgeEntity, String) -> Unit,
     onBack: () -> Unit,
 ) {
     val today = remember { LocalDate.now() }
@@ -295,6 +297,16 @@ fun PledgesScreen(
                     }
                 }
             }
+        }
+        rows.filter { (pledge, _) -> pledge.paidFromAccountId == null && !isReleased(pledge) }.forEach { (pledge, p) ->
+            Text("Loan from ${p.lender}", fontWeight = FontWeight.SemiBold)
+            PaidFromSection(
+                cost = parseRupees(decodeAssetFields(pledge.fieldsJson)["loan"]),
+                paidFromName = null,
+                accounts = accounts,
+                onLink = { accountId -> onLinkPaidFrom(pledge, accountId) },
+                incoming = true,
+            )
         }
         Button(onClick = onNew, modifier = Modifier.fillMaxWidth()) { Text("+ New pledge") }
     }

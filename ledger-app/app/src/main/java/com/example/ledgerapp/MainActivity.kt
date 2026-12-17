@@ -383,6 +383,7 @@ class MainActivity : FragmentActivity() {
                     onSaveInventory = ::saveInventory,
                     onLinkInventoryPurchase = ::linkInventoryPurchase,
                     onSavePledge = ::savePledge,
+                    onLinkInventoryPledge = ::linkInventoryPledge,
                     onAuthenticate = ::requireUnlock,
                     onSaveAccount = ::saveAccount,
                     onUpdateAccount = ::updateAccount,
@@ -687,6 +688,45 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    /** Records the account a loan from before this was kept was paid into. The loan money goes into that account now. */
+    private fun linkInventoryPledge(pledge: PledgeEntity, accountId: String) {
+        if (accountId.isBlank()) {
+            Toast.makeText(this, "Choose the account the loan money went into.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val fields = decodeAssetFields(pledge.fieldsJson)
+        val loanMinor = parseRupees(fields["loan"])
+        if (loanMinor <= 0L) {
+            Toast.makeText(this, "This loan has no amount recorded.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val startDate = runCatching { LocalDate.parse(fields["start"].orEmpty()) }.getOrElse { LocalDate.now() }
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val transactionId = UUID.randomUUID().toString()
+                    database.accountDao().linkInventoryPledge(
+                        pledgeId = pledge.id,
+                        accountId = accountId,
+                        transaction = pledgeTransaction(transactionId, startDate, "Loan against item: ${pledge.lender}", "PLEDGE_LOAN"),
+                        postings = listOf(
+                            pledgePosting(transactionId, "ACCOUNT:$accountId", "DEBIT", loanMinor),
+                            pledgePosting(transactionId, "EXTERNAL:LIABILITY:${pledge.id}", "CREDIT", loanMinor),
+                        ),
+                    )
+                }
+                loadAccounts()
+                Toast.makeText(this@MainActivity, "Paying account recorded.", Toast.LENGTH_SHORT).show()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not link pledge", error)
+                Toast.makeText(this@MainActivity, "The paying account could not be recorded.", Toast.LENGTH_LONG).show()
+            } catch (error: IllegalArgumentException) {
+                Log.e(TAG, "Pledge already linked", error)
+                Toast.makeText(this@MainActivity, "This loan already has a paying account.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     /**
      * Books a loan taken against an item. The loan money goes into the chosen account, and the loan
      * is recorded as owed. Net worth still counts what is owed through the pledge's payments.
@@ -711,6 +751,7 @@ class MainActivity : FragmentActivity() {
                             itemId = values["item"].orEmpty(),
                             fieldsJson = encodeFields(values),
                             createdAt = System.currentTimeMillis(),
+                            paidFromAccountId = accountId,
                         ),
                         transaction = pledgeTransaction(transactionId, startDate, "Loan against item: $lender", "PLEDGE_LOAN"),
                         postings = listOf(
@@ -2933,6 +2974,7 @@ private fun AccountBookScreen(
     onSaveInventory: (InventoryKind, String, Map<String, String>, String?) -> Unit,
     onLinkInventoryPurchase: (InventoryEntity, String) -> Unit,
     onSavePledge: (String, Map<String, String>) -> Unit,
+    onLinkInventoryPledge: (PledgeEntity, String) -> Unit,
     borrowers: List<BorrowerEntity>,
     loans: List<LoanEntity>,
     onSaveBorrower: (Map<String, String>) -> Unit,
@@ -3025,6 +3067,7 @@ private fun AccountBookScreen(
             onSaveInventory = onSaveInventory,
             onLinkInventoryPurchase = onLinkInventoryPurchase,
             onSavePledge = onSavePledge,
+            onLinkInventoryPledge = onLinkInventoryPledge,
             borrowers = borrowers,
             loans = loans,
             onSaveBorrower = onSaveBorrower,

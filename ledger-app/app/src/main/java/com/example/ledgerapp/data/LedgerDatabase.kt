@@ -121,6 +121,8 @@ data class PledgeEntity(
     val itemId: String,
     val fieldsJson: String,
     val createdAt: Long,
+    /** The account the loan money went into, or null for loans made before that was recorded. */
+    val paidFromAccountId: String? = null,
 )
 
 @Entity(tableName = "pledge_payments")
@@ -598,6 +600,28 @@ abstract class AccountDao {
 
     @Insert
     protected abstract suspend fun insertPledgeRow(pledge: PledgeEntity)
+
+    @Query("SELECT paidFromAccountId FROM pledges WHERE id = :pledgeId")
+    protected abstract suspend fun pledgePaidFromOf(pledgeId: String): String?
+
+    @Query("UPDATE pledges SET paidFromAccountId = :accountId WHERE id = :pledgeId")
+    protected abstract suspend fun setPledgePaidFrom(pledgeId: String, accountId: String)
+
+    /** Records the account a loan from before this was kept was paid into. The loan money goes into that account now. */
+    @Transaction
+    open suspend fun linkInventoryPledge(
+        pledgeId: String,
+        accountId: String,
+        transaction: LedgerTransactionEntity,
+        postings: List<PostingEntity>,
+    ) {
+        require(transaction.kind == "PLEDGE_LOAN")
+        require(postings.all { it.transactionId == transaction.id })
+        require(pledgePaidFromOf(pledgeId) == null)
+        insertTransaction(transaction)
+        insertPostings(postings)
+        setPledgePaidFrom(pledgeId, accountId)
+    }
 
     /**
      * Books a loan taken against an item: the loan money goes into the chosen account and the loan is
@@ -1510,7 +1534,7 @@ abstract class CustomCategoryDao {
         SubCategoryEntity::class,
         PledgePaymentEntity::class,
     ],
-    version = 25,
+    version = 26,
     exportSchema = false,
 )
 abstract class LedgerDatabase : RoomDatabase() {
@@ -1564,7 +1588,7 @@ abstract class LedgerDatabase : RoomDatabase() {
                         seedDefaultSubCategories(db)
                     }
                 })
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26)
                 .build()
         }
     }
@@ -1667,6 +1691,12 @@ val MIGRATION_22_23 = object : Migration(22, 23) {
 val MIGRATION_23_24 = object : Migration(23, 24) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL("ALTER TABLE `business_transfers` ADD COLUMN `paidFromAccountId` TEXT")
+    }
+}
+
+val MIGRATION_25_26 = object : Migration(25, 26) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `pledges` ADD COLUMN `paidFromAccountId` TEXT")
     }
 }
 
