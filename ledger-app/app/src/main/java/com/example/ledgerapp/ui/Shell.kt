@@ -71,6 +71,9 @@ import java.time.LocalDate
 sealed class Route {
     data object Tabs : Route()
     data class Breakdown(val kind: String) : Route()
+    data object NetWorthSummary : Route()
+    data object AssetSummary : Route()
+    data object YearlySummary : Route()
     data class CategoryEntries(val kind: String, val category: String) : Route()
     data class Pick(val kind: String) : Route()
     data class Form(val kind: String, val category: String) : Route()
@@ -130,11 +133,9 @@ enum class AppTab(val label: String, val glyph: String) {
     HOME("Home", "⌂"),
     ACCOUNTS("Accounts", "▤"),
     ADD("Add", "+"),
-    REPORTS("Reports", "≡"),
     MORE("More", "⋯"),
 }
 
-val COMING_REPORTS = listOf("Net worth history", "Asset summary", "Yearly summary")
 val COMING_MORE = emptyList<String>()
 
 @Composable
@@ -303,11 +304,11 @@ fun AppShell(
                     )
                     AppTab.ACCOUNTS -> accountsContent()
                     AppTab.ADD -> AddPickScreen(onPick = { kind -> route = Route.Pick(kind) })
-                    AppTab.REPORTS -> ReportsScreen(
-                        onBreakdown = { kind -> route = Route.Breakdown(kind) },
-                        onComing = { title, body -> route = Route.Coming(title, body) },
-                    )
                     AppTab.MORE -> MoreScreen(
+                        onBreakdown = { kind -> route = Route.Breakdown(kind) },
+                        onNetWorthSummary = { route = Route.NetWorthSummary },
+                        onAssetSummary = { route = Route.AssetSummary },
+                        onYearlySummary = { route = Route.YearlySummary },
                         onAssets = { route = Route.Assets },
                         onInventory = { route = Route.Inventory },
                         onPledges = { route = Route.Pledges },
@@ -377,6 +378,9 @@ fun AppShell(
                         route = current.back
                     },
                 )
+                Route.NetWorthSummary -> NetWorthSummaryScreen(report = report, onBack = { route = Route.Tabs })
+                Route.AssetSummary -> AssetSummaryScreen(report = report, onBack = { route = Route.Tabs })
+                Route.YearlySummary -> YearlySummaryScreen(entries = entries, onBack = { route = Route.Tabs })
                 Route.Assets -> AssetsScreen(
                     assets = assets,
                     onOpen = { id -> route = Route.AssetDetail(id) },
@@ -784,29 +788,6 @@ fun AppShell(
 }
 
 @Composable
-fun ReportsScreen(
-    onBreakdown: (String) -> Unit,
-    onComing: (String, String) -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text("Reports", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-        ActionTile("Money in breakdown", "Income by category and period") { onBreakdown("INCOME") }
-        ActionTile("Money out breakdown", "Spending by category and period") { onBreakdown("EXPENSE") }
-        LinkList(
-            COMING_REPORTS.map { title ->
-                title to { onComing(title, "This report is not in this build yet.") }
-            },
-        )
-    }
-}
-
-@Composable
 fun MoreScreen(
     onAssets: () -> Unit,
     onInventory: () -> Unit,
@@ -827,6 +808,10 @@ fun MoreScreen(
     onRoundup: () -> Unit,
     onInstallments: () -> Unit,
     onComing: (String, String) -> Unit,
+    onBreakdown: (String) -> Unit,
+    onNetWorthSummary: () -> Unit,
+    onAssetSummary: () -> Unit,
+    onYearlySummary: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -836,6 +821,17 @@ fun MoreScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("More", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+        Text("Reports", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        LinkList(
+            listOf(
+                "Net worth summary" to onNetWorthSummary,
+                "Asset summary" to onAssetSummary,
+                "Yearly summary" to onYearlySummary,
+                "Money in breakdown" to { onBreakdown("INCOME") },
+                "Money out breakdown" to { onBreakdown("EXPENSE") },
+            ),
+        )
+        Text("Other", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         LinkList(listOf("Assets" to onAssets, "Inventory and real estate" to onInventory, "Pledges" to onPledges, "Borrowers and loans" to onBorrowers, "Chit funds" to onChits, "PF (EPF, PPF, VPF)" to onPf, "Trading" to onTrading, "Business transfers" to onBusiness, "Recurring entries" to onRecurring, "Budgets" to onBudgets, "Obligations (due dates)" to onObligations, "Reminders" to onReminders, "Backup and restore" to onBackup, "Settings" to onSettings, "Categories" to onCategories, "Full net worth report" to onNetWorth, "Roundup report" to onRoundup, "Installments (EMI plans)" to onInstallments))
         LinkList(
             COMING_MORE.map { title ->
