@@ -95,6 +95,10 @@ data class AssetEntity(
     val name: String,
     val fieldsJson: String,
     val createdAt: Long,
+    /** ACTIVE, PLEDGED (held as security for a loan) or SOLD. */
+    @ColumnInfo(defaultValue = "ACTIVE") val status: String = "ACTIVE",
+    /** The open pledge loan while the asset is PLEDGED. */
+    val pledgedLoanId: String? = null,
 )
 
 @Entity(tableName = "inventory")
@@ -482,6 +486,85 @@ abstract class AccountDao {
         insertPostings(postings)
         setAssetFields(asset.id, fieldsJson)
         insertValuation(valuation)
+    }
+
+    @Query("SELECT status FROM assets WHERE id = :assetId")
+    protected abstract suspend fun assetStatusOf(assetId: String): String?
+
+    @Query("UPDATE assets SET status = :status, pledgedLoanId = :loanId WHERE id = :assetId")
+    protected abstract suspend fun setAssetPledgeState(assetId: String, status: String, loanId: String?)
+
+    @Insert
+    protected abstract suspend fun insertAssetPledge(pledge: AssetPledgeEntity)
+
+    @Insert
+    protected abstract suspend fun insertPledgeRepayment(repayment: PledgeRepaymentEntity)
+
+    @Query("UPDATE asset_pledges SET status = :status WHERE id = :pledgeId")
+    protected abstract suspend fun setPledgeStatus(pledgeId: String, status: String)
+
+    @Query("SELECT * FROM asset_pledges WHERE id = :pledgeId")
+    protected abstract suspend fun pledgeRow(pledgeId: String): AssetPledgeEntity?
+
+    /** Money owed on a pledge: credits to its liability account less debits (principal repaid). */
+    @Query(
+        "SELECT COALESCE(SUM(CASE WHEN side = 'CREDIT' THEN amountMinor ELSE -amountMinor END), 0) " +
+            "FROM postings WHERE accountRef = 'EXTERNAL:LIABILITY:' || :pledgeId",
+    )
+    protected abstract suspend fun liabilityBalanceOf(pledgeId: String): Long
+
+    @Query(
+        """
+        SELECT p.*, COALESCE((SELECT SUM(CASE WHEN po.side = 'CREDIT' THEN po.amountMinor ELSE -po.amountMinor END)
+            FROM postings po WHERE po.accountRef = 'EXTERNAL:LIABILITY:' || p.id), 0) AS outstandingMinor
+        FROM asset_pledges p
+        ORDER BY p.createdAt DESC
+        """,
+    )
+    abstract suspend fun getAssetPledges(): List<AssetPledgeInfo>
+
+    /**
+     * Books a pledge loan: the asset becomes PLEDGED and points at the loan. The money and fee postings
+     * are written in the same transaction, so a failure leaves nothing half-done.
+     */
+    @Transaction
+    open suspend fun createAssetPledge(
+        pledge: AssetPledgeEntity,
+        transaction: LedgerTransactionEntity,
+        postings: List<PostingEntity>,
+    ) {
+        require(transaction.kind == "PLEDGE_LOAN")
+        require(postings.all { it.transactionId == transaction.id })
+        require(assetStatusOf(pledge.assetId) == "ACTIVE")
+        insertTransaction(transaction)
+        insertPostings(postings)
+        insertAssetPledge(pledge)
+        setAssetPledgeState(pledge.assetId, "PLEDGED", pledge.id)
+    }
+
+    /**
+     * Records a repayment. Returns true when this payment clears the loan: the pledge is closed and the
+     * asset goes back to ACTIVE.
+     */
+    @Transaction
+    open suspend fun recordPledgeRepayment(
+        repayment: PledgeRepaymentEntity,
+        transaction: LedgerTransactionEntity,
+        postings: List<PostingEntity>,
+    ): Boolean {
+        require(transaction.kind == "PLEDGE_REPAYMENT")
+        require(postings.all { it.transactionId == transaction.id })
+        val pledge = checkNotNull(pledgeRow(repayment.pledgeId))
+        require(pledge.status == "OPEN")
+        val outstanding = liabilityBalanceOf(pledge.id)
+        require(repayment.principalMinor <= outstanding)
+        insertTransaction(transaction)
+        insertPostings(postings)
+        insertPledgeRepayment(repayment)
+        if (outstanding - repayment.principalMinor != 0L) return false
+        setPledgeStatus(pledge.id, "CLOSED")
+        setAssetPledgeState(pledge.assetId, "ACTIVE", null)
+        return true
     }
 
     @Query("DELETE FROM accounts WHERE id = :accountId")
@@ -1155,6 +1238,8 @@ abstract class CustomCategoryDao {
         PostingEntity::class,
         AssetEntity::class,
         AssetValuationEntity::class,
+        AssetPledgeEntity::class,
+        PledgeRepaymentEntity::class,
         InventoryEntity::class,
         PledgeEntity::class,
         BorrowerEntity::class,
@@ -1178,7 +1263,7 @@ abstract class CustomCategoryDao {
         SubCategoryEntity::class,
         PledgePaymentEntity::class,
     ],
-    version = 20,
+    version = 21,
     exportSchema = false,
 )
 abstract class LedgerDatabase : RoomDatabase() {
@@ -1232,7 +1317,7 @@ abstract class LedgerDatabase : RoomDatabase() {
                         seedDefaultSubCategories(db)
                     }
                 })
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21)
                 .build()
         }
     }
@@ -1256,6 +1341,66 @@ val MIGRATION_19_20 = object : Migration(19, 20) {
             "CREATE TABLE IF NOT EXISTS `asset_valuations` (`id` TEXT NOT NULL, `assetId` TEXT NOT NULL, " +
                 "`valuationDate` TEXT NOT NULL, `previousValueMinor` INTEGER NOT NULL, `newValueMinor` INTEGER NOT NULL, " +
                 "`deltaMinor` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        )
+    }
+}
+
+/** A loan taken against an asset. [status] is OPEN until the principal is repaid, then CLOSED. */
+@Entity(tableName = "asset_pledges")
+data class AssetPledgeEntity(
+    @PrimaryKey val id: String,
+    val assetId: String,
+    val lender: String,
+    val sanctionedMinor: Long,
+    val feeMinor: Long,
+    val depositAccountId: String,
+    val ratePct: Double,
+    val startDate: String,
+    val status: String,
+    val createdAt: Long,
+)
+
+/** A pledge loan with the principal still owed, as read for the asset screen and net worth. */
+data class AssetPledgeInfo(
+    val id: String,
+    val assetId: String,
+    val lender: String,
+    val sanctionedMinor: Long,
+    val feeMinor: Long,
+    val depositAccountId: String,
+    val ratePct: Double,
+    val startDate: String,
+    val status: String,
+    val createdAt: Long,
+    val outstandingMinor: Long,
+)
+
+/** One repayment: principal reduces the loan, interest is an expense. */
+@Entity(tableName = "asset_pledge_repayments")
+data class PledgeRepaymentEntity(
+    @PrimaryKey val id: String,
+    val pledgeId: String,
+    val repaymentDate: String,
+    val principalMinor: Long,
+    val interestMinor: Long,
+    val ledgerTransactionId: String,
+    val createdAt: Long,
+)
+
+val MIGRATION_20_21 = object : Migration(20, 21) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `assets` ADD COLUMN `status` TEXT NOT NULL DEFAULT 'ACTIVE'")
+        db.execSQL("ALTER TABLE `assets` ADD COLUMN `pledgedLoanId` TEXT")
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `asset_pledges` (`id` TEXT NOT NULL, `assetId` TEXT NOT NULL, " +
+                "`lender` TEXT NOT NULL, `sanctionedMinor` INTEGER NOT NULL, `feeMinor` INTEGER NOT NULL, " +
+                "`depositAccountId` TEXT NOT NULL, `ratePct` REAL NOT NULL, `startDate` TEXT NOT NULL, " +
+                "`status` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `asset_pledge_repayments` (`id` TEXT NOT NULL, `pledgeId` TEXT NOT NULL, " +
+                "`repaymentDate` TEXT NOT NULL, `principalMinor` INTEGER NOT NULL, `interestMinor` INTEGER NOT NULL, " +
+                "`ledgerTransactionId` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, PRIMARY KEY(`id`))",
         )
     }
 }
