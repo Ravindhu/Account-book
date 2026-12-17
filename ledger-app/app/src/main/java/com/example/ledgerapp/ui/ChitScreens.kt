@@ -58,6 +58,8 @@ import com.example.ledgerapp.chits.auctionTermsOf
 import com.example.ledgerapp.chits.stageInputsOf
 import com.example.ledger.core.calc.auctionOffsets
 import com.example.ledger.core.calc.chitDurationMonths
+import com.example.ledgerapp.data.AccountWithBalance
+import com.example.ledgerapp.data.AccountType
 import com.example.ledgerapp.data.ChitEntity
 import com.example.ledgerapp.data.ChitStageEntity
 import java.math.BigDecimal
@@ -174,7 +176,12 @@ fun ChitFormScreen(initial: ChitEntity? = null, onBack: () -> Unit, onSave: (Map
 }
 
 @Composable
-fun PrizeFormScreen(chit: ChitEntity, onBack: () -> Unit, onSave: (Map<String, String>) -> Unit) {
+fun PrizeFormScreen(
+    chit: ChitEntity,
+    accounts: List<AccountWithBalance>,
+    onBack: () -> Unit,
+    onSave: (Map<String, String>) -> Unit,
+) {
     val fields = listOf(
         AssetField("installment", FormField(FieldKind.TEXT, "Installment number won", "1 to ${chit.total}")),
         AssetField("prize", FormField(FieldKind.AMOUNT, "Prize received (₹)")),
@@ -184,11 +191,13 @@ fun PrizeFormScreen(chit: ChitEntity, onBack: () -> Unit, onSave: (Map<String, S
         title = "Record prize won",
         fields = fields,
         onBack = onBack,
+        accounts = accounts,
         validate = { v ->
             val n = v["installment"]?.toIntOrNull() ?: 0
             when {
                 n !in 1..chit.total -> "Enter an installment from 1 to ${chit.total}."
                 parseRupees(v["prize"]) <= 0L -> "Enter the prize received."
+                v["accountId"].isNullOrBlank() -> "Choose the account the prize goes into."
                 v["bid"]?.toDoubleOrNull() == null -> "Enter the winning bid."
                 else -> null
             }
@@ -217,7 +226,8 @@ fun ChitDetailScreen(
     onRecordPrize: () -> Unit,
     onEdit: () -> Unit,
     /** Sets the amount paid for an instalment, or null to go back to the monthly amount. */
-    onSetInstalment: (Int, Long?) -> Unit,
+    accounts: List<AccountWithBalance> = emptyList(),
+    onSetInstalment: (Int, Long?, String?) -> Unit,
     /** Saves one auction stage (stage number, values). */
     onSaveStage: (Int, StageSave) -> Unit,
     onBack: () -> Unit,
@@ -368,8 +378,9 @@ fun ChitDetailScreen(
                 installment = n,
                 currentMinor = amounts[n] ?: chit.monthly,
                 monthlyMinor = chit.monthly,
-                onSave = { minor -> onSetInstalment(n, minor); editing = null },
-                onReset = { onSetInstalment(n, null); editing = null },
+                accounts = accounts,
+                onSave = { minor, accountId -> onSetInstalment(n, minor, accountId); editing = null },
+                onReset = { accountId -> onSetInstalment(n, null, accountId); editing = null },
                 onDismiss = { editing = null },
             )
         }
@@ -600,12 +611,17 @@ private fun InstalmentAmountDialog(
     installment: Int,
     currentMinor: Long,
     monthlyMinor: Long,
-    onSave: (Long) -> Unit,
-    onReset: () -> Unit,
+    accounts: List<AccountWithBalance>,
+    onSave: (Long, String) -> Unit,
+    onReset: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var text by remember { mutableStateOf(minorText(currentMinor)) }
     var error by remember { mutableStateOf<String?>(null) }
+    val liquidAccounts = accounts.filter {
+        it.account.type != AccountType.SECURITY_DEPOSIT.name && it.account.type != AccountType.DEMAT_CASH.name
+    }
+    var accountId by remember { mutableStateOf(liquidAccounts.firstOrNull()?.account?.id ?: "") }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Instalment $installment paid") },
@@ -619,18 +635,29 @@ private fun InstalmentAmountDialog(
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 )
+                MutedText("Account the money moves through:")
+                AccountChoice(liquidAccounts, accountId) {
+                    accountId = it
+                    error = null
+                }
                 error?.let { Text(it, color = ExpenseRed) }
             }
         },
         confirmButton = {
             Button(onClick = {
                 val minor = parseRupees(text)
-                if (minor <= 0L) error = "Enter the amount paid." else onSave(minor)
+                when {
+                    minor <= 0L -> error = "Enter the amount paid."
+                    accountId.isBlank() -> error = "Choose the account the money moves through."
+                    else -> onSave(minor, accountId)
+                }
             }) { Text("Save") }
         },
         dismissButton = {
             Row {
-                TextButton(onClick = onReset) { Text("Use monthly") }
+                TextButton(onClick = {
+                    if (accountId.isBlank()) error = "Choose the account the money moves through." else onReset(accountId)
+                }) { Text("Use monthly") }
                 TextButton(onClick = onDismiss) { Text("Cancel") }
             }
         },

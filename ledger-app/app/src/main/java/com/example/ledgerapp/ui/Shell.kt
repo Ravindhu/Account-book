@@ -237,7 +237,7 @@ fun AppShell(
     chitInstalments: List<ChitInstalmentEntity>,
     chitStages: List<ChitStageEntity>,
     onEditChit: (String, Map<String, String>) -> Unit,
-    onSetChitInstalment: (String, Int, Long?) -> Unit,
+    onSetChitInstalment: (String, Int, Long?, String?) -> Unit,
     onSetChitStage: (String, Int, StageSave) -> Unit,
     onDeleteEntry: (EntryRow) -> Unit,
     onRevalueAsset: (AssetEntity, LocalDate, Long) -> Unit,
@@ -579,7 +579,8 @@ fun AppShell(
                             onMarkPaid = { onMarkChitPaid(chit.id) },
                             onRecordPrize = { route = Route.ChitPrize(chit.id) },
                             onEdit = { route = Route.ChitEdit(chit.id) },
-                            onSetInstalment = { n, minor -> onSetChitInstalment(chit.id, n, minor) },
+                            onSetInstalment = { n, minor, accountId -> onSetChitInstalment(chit.id, n, minor, accountId) },
+                            accounts = accounts,
                             onBack = { route = Route.Chits },
                         )
                     }
@@ -591,6 +592,7 @@ fun AppShell(
                     } else {
                         PrizeFormScreen(
                             chit = chit,
+                            accounts = accounts,
                             onBack = { route = Route.ChitDetail(chit.id) },
                             onSave = { values ->
                                 onRecordPrize(chit.id, values)

@@ -41,6 +41,7 @@ object NetWorthModules {
     const val BUSINESS = "business"
     const val BORROWERS = "borrowers"
     const val PLEDGES = "pledges"
+    const val CHITS = "chits"
 }
 
 /** Everything the net worth figures are worked out from, as loaded from the database. */
@@ -54,6 +55,8 @@ data class NetWorthInput(
     val pledgePayments: List<PledgePaymentEntity> = emptyList(),
     /** Loans taken against assets. The asset stays in the assets total; the loan is a liability. */
     val assetPledges: List<AssetPledgeInfo> = emptyList(),
+    /** Net paid into chit funds: instalments paid from accounts less prize money received. */
+    val chitLedgerMinor: Long = 0L,
     val borrowers: List<BorrowerEntity>,
     val loans: List<LoanEntity>,
     val pf: List<PfEntity>,
@@ -149,6 +152,7 @@ fun netWorthReport(
         module(NetWorthModules.INVENTORY, "Gold, property and other items", "Assets", inventoryRaw),
         module(NetWorthModules.BUSINESS, "Businesses", "Business", businessRaw),
         module(NetWorthModules.BORROWERS, "Money lent less money borrowed", "Lending", lent - owed),
+        module(NetWorthModules.CHITS, "Chit funds (paid in, less prize)", "Investments", input.chitLedgerMinor),
         module(NetWorthModules.PLEDGES, "Pledge loans outstanding", "Liabilities", -(pledgeOwed + assetPledgeOwed)),
     )
     val netWorth = modules.filter { it.included }.sumOf { it.valueMinor }

@@ -145,7 +145,7 @@ fun SimpleForm(
         }
         if (accounts.isNotEmpty()) {
             AppCard {
-                MutedText("Account the money moves through. Lent money leaves it; borrowed money comes in.")
+                MutedText("Account the money moves through:")
                 AccountChoice(
                     accounts.filter { it.account.type != AccountType.SECURITY_DEPOSIT.name && it.account.type != AccountType.DEMAT_CASH.name },
                     values["accountId"].orEmpty(),

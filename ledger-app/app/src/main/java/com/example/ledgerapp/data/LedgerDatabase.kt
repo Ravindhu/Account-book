@@ -644,6 +644,10 @@ abstract class AccountDao {
         insertPostings(postings)
     }
 
+    /** Paid into chit funds, less prize money taken out. Used for net worth. */
+    @Query("SELECT COALESCE(SUM(CASE WHEN side = 'DEBIT' THEN amountMinor ELSE -amountMinor END), 0) FROM postings WHERE accountRef LIKE 'EXTERNAL:CHIT:%'")
+    abstract suspend fun chitLedgerTotal(): Long
+
     @Query("SELECT status FROM assets WHERE id = :assetId")
     protected abstract suspend fun assetStatusOf(assetId: String): String?
 

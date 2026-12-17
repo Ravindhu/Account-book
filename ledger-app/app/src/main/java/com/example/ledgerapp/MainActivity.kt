@@ -990,10 +990,38 @@ class MainActivity : FragmentActivity() {
     }
 
     /** Sets the amount paid for one instalment, or removes it (null) so the monthly amount applies again. */
-    private fun setChitInstalment(chitId: String, installment: Int, amountMinor: Long?) {
+    /**
+     * Saves an instalment paid. The change from the amount already recorded moves through the chosen account;
+     * an instalment recorded before this was kept is posted in full the first time it is edited.
+     */
+    private fun setChitInstalment(chitId: String, installment: Int, amountMinor: Long?, accountId: String?) {
+        val previous = chitInstalments.firstOrNull { it.chitId == chitId && it.installment == installment }?.amountMinor ?: 0L
+        val delta = (amountMinor ?: 0L) - previous
+        if (delta != 0L && accountId.isNullOrBlank()) {
+            Toast.makeText(this, "Choose the account the money moves through.", Toast.LENGTH_SHORT).show()
+            return
+        }
         lifecycleScope.launch {
             try {
                 withContext(Dispatchers.IO) {
+                    if (delta != 0L) {
+                        val transactionId = UUID.randomUUID().toString()
+                        database.accountDao().recordWealthTransfer(
+                            transaction = pledgeTransaction(
+                                transactionId,
+                                LocalDate.now(),
+                                "Chit instalment $installment",
+                                "WEALTH_TRANSFER",
+                            ),
+                            postings = chitPostings(
+                                transactionId,
+                                chitId,
+                                accountId.orEmpty(),
+                                kotlin.math.abs(delta),
+                                intoChit = delta > 0L,
+                            ),
+                        )
+                    }
                     if (amountMinor == null) {
                         database.chitDao().clearInstalment(chitId, installment)
                     } else {
@@ -1002,6 +1030,9 @@ class MainActivity : FragmentActivity() {
                 }
                 loadAccounts()
             } catch (error: SQLException) {
+                Log.e(TAG, "Could not update instalment", error)
+                Toast.makeText(this@MainActivity, "The instalment could not be saved.", Toast.LENGTH_LONG).show()
+            } catch (error: IllegalArgumentException) {
                 Log.e(TAG, "Could not update instalment", error)
                 Toast.makeText(this@MainActivity, "The instalment could not be saved.", Toast.LENGTH_LONG).show()
             }
@@ -1383,14 +1414,49 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    /**
+     * Postings for money moving between an account and a chit fund. [intoChit] is true when money is
+     * paid into the chit (an instalment) and false when it comes out to the account (a prize).
+     */
+    private fun chitPostings(
+        transactionId: String,
+        chitId: String,
+        accountId: String,
+        amountMinor: Long,
+        intoChit: Boolean,
+    ): List<PostingEntity> = listOf(
+        pledgePosting(transactionId, "ACCOUNT:$accountId", if (intoChit) "CREDIT" else "DEBIT", amountMinor),
+        pledgePosting(transactionId, "EXTERNAL:CHIT:$chitId", if (intoChit) "DEBIT" else "CREDIT", amountMinor),
+    )
+
+    /** Records the prize. Only the change from the prize already recorded is posted, through the chosen account. */
     private fun recordChitPrize(id: String, values: Map<String, String>) {
         val chit = chits.firstOrNull { it.id == id } ?: return
+        val prize = parseRupees(values["prize"])
+        val delta = prize - chit.prize
+        val accountId = values["accountId"].orEmpty()
+        if (delta != 0L && accountId.isBlank()) {
+            Toast.makeText(this, "Choose the account the prize goes into.", Toast.LENGTH_SHORT).show()
+            return
+        }
         lifecycleScope.launch {
             try {
                 withContext(Dispatchers.IO) {
+                    if (delta != 0L) {
+                        val transactionId = UUID.randomUUID().toString()
+                        database.accountDao().recordWealthTransfer(
+                            transaction = pledgeTransaction(
+                                transactionId,
+                                LocalDate.now(),
+                                "Chit prize (instalment ${values["installment"].orEmpty()})",
+                                "WEALTH_TRANSFER",
+                            ),
+                            postings = chitPostings(transactionId, id, accountId, kotlin.math.abs(delta), intoChit = delta < 0L),
+                        )
+                    }
                     database.chitDao().update(
                         chit.copy(
-                            prize = parseRupees(values["prize"]),
+                            prize = prize,
                             wonMonth = values["installment"]?.toIntOrNull() ?: 0,
                             bidPct = values["bid"]?.toDoubleOrNull(),
                         ),
@@ -1398,6 +1464,9 @@ class MainActivity : FragmentActivity() {
                 }
                 loadAccounts()
             } catch (error: SQLException) {
+                Log.e(TAG, "Could not record prize", error)
+                Toast.makeText(this@MainActivity, "The prize could not be saved.", Toast.LENGTH_LONG).show()
+            } catch (error: IllegalArgumentException) {
                 Log.e(TAG, "Could not record prize", error)
                 Toast.makeText(this@MainActivity, "The prize could not be saved.", Toast.LENGTH_LONG).show()
             }
@@ -2256,6 +2325,7 @@ class MainActivity : FragmentActivity() {
             val loadedAssetPledges = withContext(Dispatchers.IO) { database.accountDao().getAssetPledges() }
             assetPledges.clear()
             assetPledges.addAll(loadedAssetPledges)
+            val loadedChitLedger = withContext(Dispatchers.IO) { database.accountDao().chitLedgerTotal() }
             val loadedRepayments = withContext(Dispatchers.IO) { database.accountDao().getPledgeRepayments() }
             pledgeRepayments.clear()
             pledgeRepayments.addAll(loadedRepayments)
@@ -2330,6 +2400,7 @@ class MainActivity : FragmentActivity() {
                 pledges = loadedPledges,
                 pledgePayments = loadedPledgePayments,
                 assetPledges = loadedAssetPledges,
+                chitLedgerMinor = loadedChitLedger,
                 borrowers = loadedBorrowers,
                 loans = loadedLoans,
                 pf = loadedPf,
@@ -2742,7 +2813,7 @@ private fun AccountBookScreen(
     onPledgeAsset: (AssetEntity, AssetPledgeDraft) -> Unit,
     onRepayPledge: (AssetPledgeInfo, PledgeRepaymentDraft) -> Unit,
     onEditChit: (String, Map<String, String>) -> Unit,
-    onSetChitInstalment: (String, Int, Long?) -> Unit,
+    onSetChitInstalment: (String, Int, Long?, String?) -> Unit,
     onSaveChit: (Map<String, String>) -> Unit,
     onMarkChitPaid: (String) -> Unit,
     onRecordPrize: (String, Map<String, String>) -> Unit,
