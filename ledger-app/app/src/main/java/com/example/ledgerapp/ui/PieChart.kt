@@ -48,11 +48,11 @@ fun RotatingPie(slices: List<PieSlice>, base: Long, modifier: Modifier = Modifie
     val total = slices.sumOf { it.value }
     val nameColor = MaterialTheme.colorScheme.onSurface.toArgb()
     val shareColor = MaterialTheme.colorScheme.onSurfaceVariant.toArgb()
-    Box(modifier = modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
+    Box(modifier = modifier.fillMaxWidth().height(180.dp), contentAlignment = Alignment.Center) {
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(200.dp)
+                .height(180.dp)
                 .pointerInput(Unit) {
                     detectDragGestures { change, _ ->
                         val cx = size.width / 2f
