@@ -592,6 +592,45 @@ abstract class AccountDao {
         updatePfRow(pf)
     }
 
+    @Insert
+    protected abstract suspend fun insertBorrowerRow(borrower: BorrowerEntity)
+
+    @Insert
+    protected abstract suspend fun insertLoanRow(loan: LoanEntity)
+
+    @Update
+    protected abstract suspend fun updateLoanRow(loan: LoanEntity)
+
+    /** Opens a loan given or taken, with its borrower when it is new. The money moves through the chosen account. */
+    @Transaction
+    open suspend fun recordLoanOpened(
+        borrower: BorrowerEntity?,
+        loan: LoanEntity,
+        transaction: LedgerTransactionEntity,
+        postings: List<PostingEntity>,
+    ) {
+        require(transaction.kind == "WEALTH_TRANSFER")
+        require(postings.all { it.transactionId == transaction.id })
+        insertTransaction(transaction)
+        insertPostings(postings)
+        if (borrower != null) insertBorrowerRow(borrower)
+        insertLoanRow(loan)
+    }
+
+    /** Records a repayment on a loan: the loan's outstanding amount and the postings move together. */
+    @Transaction
+    open suspend fun recordLoanRepayment(
+        loan: LoanEntity,
+        transaction: LedgerTransactionEntity,
+        postings: List<PostingEntity>,
+    ) {
+        require(transaction.kind == "WEALTH_TRANSFER")
+        require(postings.all { it.transactionId == transaction.id })
+        insertTransaction(transaction)
+        insertPostings(postings)
+        updateLoanRow(loan)
+    }
+
     @Query("SELECT status FROM assets WHERE id = :assetId")
     protected abstract suspend fun assetStatusOf(assetId: String): String?
 

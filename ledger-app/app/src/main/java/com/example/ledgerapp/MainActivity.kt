@@ -708,43 +708,109 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    /**
+     * The postings for a loan given or taken, or for a repayment on it. Lent money leaves the chosen
+     * account when given and comes back on repayment; borrowed money is the reverse.
+     */
+    private fun lendingPostings(
+        transactionId: String,
+        lent: Boolean,
+        repayment: Boolean,
+        loanId: String,
+        accountId: String,
+        amountMinor: Long,
+    ): List<PostingEntity> {
+        val loanRef = if (lent) "EXTERNAL:LOAN:$loanId" else "EXTERNAL:OWED:$loanId"
+        val accountInflow = lent == repayment
+        return listOf(
+            pledgePosting(transactionId, "ACCOUNT:$accountId", if (accountInflow) "DEBIT" else "CREDIT", amountMinor),
+            pledgePosting(transactionId, loanRef, if (accountInflow) "CREDIT" else "DEBIT", amountMinor),
+        )
+    }
+
+    /** Saves a borrower with their first loan. The money moves through the account chosen on the form. */
     private fun saveBorrower(values: Map<String, String>) {
         lifecycleScope.launch {
             try {
+                val accountId = values["accountId"].orEmpty()
+                if (accountId.isBlank()) {
+                    Toast.makeText(this@MainActivity, "Choose the account the money moves through.", Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
                 val borrowerId = UUID.randomUUID().toString()
                 val direction = if (values["direction"] == "Borrowed") "BORROWED" else "LENT"
+                val name = values["name"].orEmpty().trim()
+                val loan = loanFrom(borrowerId, values)
                 withContext(Dispatchers.IO) {
-                    database.borrowerDao().insert(
-                        BorrowerEntity(
+                    val transactionId = UUID.randomUUID().toString()
+                    database.accountDao().recordLoanOpened(
+                        borrower = BorrowerEntity(
                             id = borrowerId,
                             direction = direction,
-                            name = values["name"].orEmpty().trim(),
+                            name = name,
                             status = "ACTIVE",
                             archiveReason = null,
                             createdAt = System.currentTimeMillis(),
                         ),
+                        loan = loan,
+                        transaction = pledgeTransaction(
+                            transactionId,
+                            loanDate(loan),
+                            "Loan ${if (direction == "LENT") "given" else "taken"}: $name",
+                            "WEALTH_TRANSFER",
+                        ),
+                        postings = lendingPostings(transactionId, direction == "LENT", false, loan.id, accountId, loan.principalMinor),
                     )
-                    database.loanDao().insert(loanFrom(borrowerId, values))
                 }
                 loadAccounts()
             } catch (error: SQLException) {
                 Log.e(TAG, "Could not save borrower", error)
                 Toast.makeText(this@MainActivity, "The borrower could not be saved. Check device storage.", Toast.LENGTH_LONG).show()
+            } catch (error: IllegalArgumentException) {
+                Log.e(TAG, "Could not save borrower", error)
+                Toast.makeText(this@MainActivity, "The loan could not be saved.", Toast.LENGTH_LONG).show()
             }
         }
     }
 
+    /** Gives or takes another loan from an existing borrower. */
     private fun saveLoan(borrowerId: String, values: Map<String, String>) {
         lifecycleScope.launch {
             try {
-                withContext(Dispatchers.IO) { database.loanDao().insert(loanFrom(borrowerId, values)) }
+                val accountId = values["accountId"].orEmpty()
+                val borrower = borrowers.firstOrNull { it.id == borrowerId }
+                if (borrower == null || accountId.isBlank()) {
+                    Toast.makeText(this@MainActivity, "Choose the account the money moves through.", Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
+                val loan = loanFrom(borrowerId, values)
+                withContext(Dispatchers.IO) {
+                    val transactionId = UUID.randomUUID().toString()
+                    database.accountDao().recordLoanOpened(
+                        borrower = null,
+                        loan = loan,
+                        transaction = pledgeTransaction(
+                            transactionId,
+                            loanDate(loan),
+                            "Loan ${if (borrower.direction == "LENT") "given" else "taken"}: ${borrower.name}",
+                            "WEALTH_TRANSFER",
+                        ),
+                        postings = lendingPostings(transactionId, borrower.direction == "LENT", false, loan.id, accountId, loan.principalMinor),
+                    )
+                }
                 loadAccounts()
             } catch (error: SQLException) {
                 Log.e(TAG, "Could not save loan", error)
                 Toast.makeText(this@MainActivity, "The loan could not be saved. Check device storage.", Toast.LENGTH_LONG).show()
+            } catch (error: IllegalArgumentException) {
+                Log.e(TAG, "Could not save loan", error)
+                Toast.makeText(this@MainActivity, "The loan could not be saved.", Toast.LENGTH_LONG).show()
             }
         }
     }
+
+    private fun loanDate(loan: LoanEntity): LocalDate =
+        runCatching { LocalDate.parse(loan.startDate) }.getOrDefault(LocalDate.now())
 
     private fun loanFrom(borrowerId: String, values: Map<String, String>): LoanEntity {
         val principal = parseRupees(values["principal"])
@@ -761,23 +827,45 @@ class MainActivity : FragmentActivity() {
         )
     }
 
-    private fun recordRepayment(loanId: String, amountText: String) {
+    /** Records a repayment on a loan. The money moves into or out of the chosen account. */
+    private fun recordRepayment(loanId: String, amountText: String, accountId: String) {
         val loan = loans.firstOrNull { it.id == loanId } ?: return
+        val borrower = borrowers.firstOrNull { it.id == loan.borrowerId } ?: return
         val amount = parseRupees(amountText)
         if (amount <= 0L) {
             Toast.makeText(this, "Enter the repayment amount.", Toast.LENGTH_SHORT).show()
             return
         }
+        if (accountId.isBlank()) {
+            Toast.makeText(this, "Choose the account the money moves through.", Toast.LENGTH_SHORT).show()
+            return
+        }
         val left = repaymentOutstanding(loan.outstandingMinor, amount)
+        val applied = loan.outstandingMinor - left
+        if (applied <= 0L) {
+            Toast.makeText(this, "This loan is already paid.", Toast.LENGTH_SHORT).show()
+            return
+        }
         lifecycleScope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    database.loanDao().update(
-                        loan.copy(outstandingMinor = left, status = if (left == 0L) "CLOSED" else "OPEN"),
+                    val transactionId = UUID.randomUUID().toString()
+                    database.accountDao().recordLoanRepayment(
+                        loan = loan.copy(outstandingMinor = left, status = if (left == 0L) "CLOSED" else "OPEN"),
+                        transaction = pledgeTransaction(
+                            transactionId,
+                            LocalDate.now(),
+                            "Loan repayment: ${borrower.name}",
+                            "WEALTH_TRANSFER",
+                        ),
+                        postings = lendingPostings(transactionId, borrower.direction == "LENT", true, loan.id, accountId, applied),
                     )
                 }
                 loadAccounts()
             } catch (error: SQLException) {
+                Log.e(TAG, "Could not record repayment", error)
+                Toast.makeText(this@MainActivity, "The repayment could not be saved.", Toast.LENGTH_LONG).show()
+            } catch (error: IllegalArgumentException) {
                 Log.e(TAG, "Could not record repayment", error)
                 Toast.makeText(this@MainActivity, "The repayment could not be saved.", Toast.LENGTH_LONG).show()
             }
@@ -2642,7 +2730,7 @@ private fun AccountBookScreen(
     loans: List<LoanEntity>,
     onSaveBorrower: (Map<String, String>) -> Unit,
     onSaveLoan: (String, Map<String, String>) -> Unit,
-    onRepay: (String, String) -> Unit,
+    onRepay: (String, String, String) -> Unit,
     onArchive: (String, String) -> Unit,
     onReopen: (String) -> Unit,
     chits: List<ChitEntity>,

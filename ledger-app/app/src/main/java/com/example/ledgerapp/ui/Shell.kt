@@ -189,7 +189,7 @@ fun AppShell(
     loans: List<LoanEntity>,
     onSaveBorrower: (Map<String, String>) -> Unit,
     onSaveLoan: (String, Map<String, String>) -> Unit,
-    onRepay: (String, String) -> Unit,
+    onRepay: (String, String, String) -> Unit,
     onArchive: (String, String) -> Unit,
     onReopen: (String) -> Unit,
     chits: List<ChitEntity>,
@@ -488,6 +488,7 @@ fun AppShell(
                     onBack = { route = Route.Tabs },
                 )
                 Route.BorrowerNew -> BorrowerFormScreen(
+                    accounts = accounts,
                     onBack = { route = Route.Borrowers },
                     onSave = { values ->
                         onSaveBorrower(values)
@@ -503,6 +504,7 @@ fun AppShell(
                             row = row,
                             loans = loans.filter { it.borrowerId == row.id }.sortedByDescending { it.createdAt },
                             onRepay = onRepay,
+                            accounts = accounts,
                             onWriteOff = { loanId -> route = Route.LoanWriteOff(loanId, current.id) },
                             onGiveAgain = { route = Route.BorrowerLoanNew(row.id) },
                             onArchive = { route = Route.BorrowerArchive(row.id) },
@@ -515,6 +517,7 @@ fun AppShell(
                     val name = borrowers.firstOrNull { it.id == current.id }?.name.orEmpty()
                     LoanFormScreen(
                         name = name,
+                        accounts = accounts,
                         onBack = { route = Route.BorrowerDetail(current.id) },
                         onSave = { values ->
                             onSaveLoan(current.id, values)
