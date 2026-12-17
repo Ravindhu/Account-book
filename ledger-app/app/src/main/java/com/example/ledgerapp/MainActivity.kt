@@ -1,5 +1,7 @@
 package com.example.ledgerapp
 
+import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.filled.Settings
 import com.example.ledgerapp.data.AccountTxnRow
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.LaunchedEffect
@@ -2659,6 +2661,7 @@ private fun AccountsScreen(
     var editingId by rememberSaveable { mutableStateOf<String?>(null) }
     var actionAccount by remember { mutableStateOf<AccountWithBalance?>(null) }
     var viewingId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
     if (isAddingAccount) {
         AccountSetupScreen(onSaveAccount = { name, type, openingBalance, fxRate ->
             onSaveAccount(name, type, openingBalance, fxRate)
@@ -2697,6 +2700,16 @@ private fun AccountsScreen(
         }
         viewingId = null
     }
+    if (showSettings) {
+        AccountSettingsView(
+            onBack = { showSettings = false },
+            onAddAccount = {
+                showSettings = false
+                isAddingAccount = true
+            },
+        )
+        return
+    }
     actionAccount?.let { row ->
         ItemActionsDialog(
             title = row.account.name,
@@ -2711,14 +2724,24 @@ private fun AccountsScreen(
             .fillMaxSize()
             .padding(horizontal = 24.dp, vertical = 32.dp),
     ) {
-        Text("Accounts", style = MaterialTheme.typography.headlineMedium)
-        Text(
-            "Your account balances",
-            modifier = Modifier.padding(top = 6.dp, bottom = 20.dp),
-            style = MaterialTheme.typography.bodyLarge,
-        )
-        NetWorthToggle(NetWorthModules.ACCOUNTS, "Bank and cash accounts in net worth")
-        NetWorthToggle(NetWorthModules.SECURITY, "Security deposits in net worth")
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Accounts", style = MaterialTheme.typography.headlineMedium)
+                Text(
+                    "Your account balances",
+                    modifier = Modifier.padding(top = 6.dp),
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+            }
+            IconButton(onClick = { showSettings = true }) {
+                Icon(Icons.Filled.Settings, contentDescription = "Account settings")
+            }
+        }
         LazyColumn(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -2756,14 +2779,6 @@ private fun AccountsScreen(
                     }
                 }
             }
-        }
-        OutlinedButton(
-            onClick = { isAddingAccount = true },
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 16.dp),
-        ) {
-            Text("Add account")
         }
     }
 }
@@ -2949,6 +2964,31 @@ private fun AccountTransactionsView(
                     }
                 }
             }
+        }
+    }
+}
+
+/** Account settings: which accounts count in net worth, and adding an account. */
+@androidx.compose.runtime.Composable
+private fun AccountSettingsView(
+    onBack: () -> Unit,
+    onAddAccount: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 24.dp, vertical = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        TextButton(onClick = onBack) { Text("Back to accounts") }
+        Text("Account settings", style = MaterialTheme.typography.headlineMedium)
+        NetWorthToggle(NetWorthModules.ACCOUNTS, "Bank and cash accounts in net worth")
+        NetWorthToggle(NetWorthModules.SECURITY, "Security deposits in net worth")
+        OutlinedButton(
+            onClick = onAddAccount,
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+        ) {
+            Text("Add account")
         }
     }
 }
