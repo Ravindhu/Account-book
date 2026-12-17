@@ -1,5 +1,8 @@
 package com.example.ledgerapp.ui
 
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.height
 import android.graphics.Paint
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -38,11 +41,10 @@ data class PieSlice(
 fun RotatingPie(slices: List<PieSlice>, base: Long, modifier: Modifier = Modifier) {
     var rotation by remember { mutableFloatStateOf(0f) }
     val total = slices.sumOf { it.value }
-    Box(modifier = modifier.fillMaxWidth().aspectRatio(1f)) {
+    Box(modifier = modifier.fillMaxWidth().height(180.dp), contentAlignment = Alignment.Center) {
         Canvas(
             modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(1f)
+                .size(180.dp)
                 .pointerInput(Unit) {
                     detectDragGestures { change, _ ->
                         val cx = size.width / 2f

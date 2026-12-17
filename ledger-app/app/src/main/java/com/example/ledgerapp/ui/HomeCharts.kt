@@ -104,27 +104,20 @@ fun HomeChartsCard(
             Spacer(Modifier.height(4.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                TextButton(onClick = { page = (page - 1).coerceAtLeast(0) }, enabled = page > 0) { Text("‹ Prev") }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    repeat(CHART_PAGES) { i ->
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .background(
-                                    if (i == page) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                                    CircleShape,
-                                ),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                    }
+                repeat(CHART_PAGES) { i ->
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .background(
+                                if (i == page) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                                CircleShape,
+                            ),
+                    )
+                    Spacer(Modifier.width(6.dp))
                 }
-                TextButton(
-                    onClick = { page = (page + 1).coerceAtMost(CHART_PAGES - 1) },
-                    enabled = page < CHART_PAGES - 1,
-                ) { Text("Next ›") }
             }
         }
     }
