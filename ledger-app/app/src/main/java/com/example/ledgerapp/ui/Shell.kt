@@ -196,7 +196,7 @@ fun AppShell(
     onSaveChit: (Map<String, String>) -> Unit,
     pfAccounts: List<PfEntity>,
     onSavePf: (Map<String, String>) -> Unit,
-    onAdjustPf: (String, String, Boolean) -> Unit,
+    onAdjustPf: (String, String, Boolean, String?) -> Unit,
     trades: List<TradeEntity>,
     prices: List<SymbolPriceEntity>,
     onSaveTrade: (Map<String, String>) -> Unit,
@@ -598,6 +598,7 @@ fun AppShell(
                 }
                 Route.Pf -> PfScreen(
                     accounts = pfAccounts,
+                    cashAccounts = accounts,
                     onAdd = { route = Route.PfNew },
                     onAdjust = onAdjustPf,
                     onBack = { route = Route.Tabs },

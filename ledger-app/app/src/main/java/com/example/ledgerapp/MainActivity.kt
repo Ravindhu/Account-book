@@ -1338,11 +1338,16 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    private fun adjustPf(id: String, amountText: String, withdraw: Boolean) {
+    /** Adds to or withdraws from a PF account. The money moves to or from the chosen account. */
+    private fun adjustPf(id: String, amountText: String, withdraw: Boolean, accountId: String?) {
         val account = pfAccounts.firstOrNull { it.id == id } ?: return
         val amount = parseRupees(amountText)
         if (amount <= 0L) {
             Toast.makeText(this, "Enter the amount.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (accountId.isNullOrBlank()) {
+            Toast.makeText(this, "Choose the account.", Toast.LENGTH_SHORT).show()
             return
         }
         if (withdraw && amount > account.balanceMinor) {
@@ -1352,9 +1357,31 @@ class MainActivity : FragmentActivity() {
         val newBalance = if (withdraw) account.balanceMinor - amount else account.balanceMinor + amount
         lifecycleScope.launch {
             try {
-                withContext(Dispatchers.IO) { database.pfDao().update(account.copy(balanceMinor = newBalance)) }
+                withContext(Dispatchers.IO) {
+                    val transactionId = UUID.randomUUID().toString()
+                    val postings = if (withdraw) {
+                        listOf(
+                            pledgePosting(transactionId, "ACCOUNT:$accountId", "DEBIT", amount),
+                            pledgePosting(transactionId, "EXTERNAL:PF:$id", "CREDIT", amount),
+                        )
+                    } else {
+                        listOf(
+                            pledgePosting(transactionId, "EXTERNAL:PF:$id", "DEBIT", amount),
+                            pledgePosting(transactionId, "ACCOUNT:$accountId", "CREDIT", amount),
+                        )
+                    }
+                    val label = if (withdraw) "PF withdrawal" else "PF contribution"
+                    database.accountDao().recordPfMovement(
+                        pf = account.copy(balanceMinor = newBalance),
+                        transaction = pledgeTransaction(transactionId, LocalDate.now(), "$label: ${account.kind}", "WEALTH_TRANSFER"),
+                        postings = postings,
+                    )
+                }
                 loadAccounts()
             } catch (error: SQLException) {
+                Log.e(TAG, "Could not update PF account", error)
+                Toast.makeText(this@MainActivity, "The change could not be saved.", Toast.LENGTH_LONG).show()
+            } catch (error: IllegalArgumentException) {
                 Log.e(TAG, "Could not update PF account", error)
                 Toast.makeText(this@MainActivity, "The change could not be saved.", Toast.LENGTH_LONG).show()
             }
@@ -2635,7 +2662,7 @@ private fun AccountBookScreen(
     onRecordPrize: (String, Map<String, String>) -> Unit,
     pfAccounts: List<PfEntity>,
     onSavePf: (Map<String, String>) -> Unit,
-    onAdjustPf: (String, String, Boolean) -> Unit,
+    onAdjustPf: (String, String, Boolean, String?) -> Unit,
     trades: List<TradeEntity>,
     prices: List<SymbolPriceEntity>,
     onSaveTrade: (Map<String, String>) -> Unit,

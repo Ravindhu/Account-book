@@ -575,6 +575,23 @@ abstract class AccountDao {
         setAssetPaidFrom(assetId, accountId)
     }
 
+    @Update
+    protected abstract suspend fun updatePfRow(pf: PfEntity)
+
+    /** A contribution to or withdrawal from a PF account. The PF balance and the cash account move together. */
+    @Transaction
+    open suspend fun recordPfMovement(
+        pf: PfEntity,
+        transaction: LedgerTransactionEntity,
+        postings: List<PostingEntity>,
+    ) {
+        require(transaction.kind == "WEALTH_TRANSFER")
+        require(postings.all { it.transactionId == transaction.id })
+        insertTransaction(transaction)
+        insertPostings(postings)
+        updatePfRow(pf)
+    }
+
     @Query("SELECT status FROM assets WHERE id = :assetId")
     protected abstract suspend fun assetStatusOf(assetId: String): String?
 

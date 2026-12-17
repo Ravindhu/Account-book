@@ -30,6 +30,8 @@ import androidx.compose.ui.unit.dp
 import com.example.ledgerapp.assets.AssetField
 import com.example.ledgerapp.assets.parseRupees
 import com.example.ledgerapp.data.PfEntity
+import com.example.ledgerapp.data.AccountWithBalance
+import com.example.ledgerapp.data.AccountType
 import com.example.ledgerapp.data.SymbolPriceEntity
 import com.example.ledgerapp.data.TradeEntity
 import com.example.ledgerapp.trading.Holding
@@ -54,8 +56,9 @@ private val TRADE_FIELDS = listOf(
 @Composable
 fun PfScreen(
     accounts: List<PfEntity>,
+    cashAccounts: List<AccountWithBalance>,
     onAdd: () -> Unit,
-    onAdjust: (id: String, amountText: String, withdraw: Boolean) -> Unit,
+    onAdjust: (id: String, amountText: String, withdraw: Boolean, accountId: String?) -> Unit,
     onBack: () -> Unit,
 ) {
     val total = accounts.sumOf { it.balanceMinor }
@@ -73,15 +76,23 @@ fun PfScreen(
             Text(formatInr(total), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
             MutedText("Balance = contributions + interest − withdrawals")
         }
-        accounts.forEach { account -> PfCard(account, onAdjust) }
+        accounts.forEach { account -> PfCard(account, cashAccounts, onAdjust) }
         if (accounts.isEmpty()) MutedText("No PF accounts yet.")
         Button(onClick = onAdd, modifier = Modifier.fillMaxWidth()) { Text("+ Add PF account") }
     }
 }
 
 @Composable
-private fun PfCard(account: PfEntity, onAdjust: (String, String, Boolean) -> Unit) {
+private fun PfCard(
+    account: PfEntity,
+    cashAccounts: List<AccountWithBalance>,
+    onAdjust: (String, String, Boolean, String?) -> Unit,
+) {
     var amount by remember(account.id) { mutableStateOf("") }
+    val liquidAccounts = cashAccounts.filter {
+        it.account.type != AccountType.SECURITY_DEPOSIT.name && it.account.type != AccountType.DEMAT_CASH.name
+    }
+    var paidAccountId by remember(account.id) { mutableStateOf(liquidAccounts.firstOrNull()?.account?.id ?: "") }
     AppCard {
         Row(horizontalArrangement = Arrangement.SpaceBetween) {
             Column(modifier = Modifier.weight(1f)) {
@@ -103,9 +114,11 @@ private fun PfCard(account: PfEntity, onAdjust: (String, String, Boolean) -> Uni
                 modifier = Modifier.weight(1f),
             )
         }
+        MutedText("Money moves to or from this account:")
+        AccountChoice(liquidAccounts, paidAccountId) { paidAccountId = it }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { onAdjust(account.id, amount, false); amount = "" }, modifier = Modifier.weight(1f)) { Text("Add") }
-            OutlinedButton(onClick = { onAdjust(account.id, amount, true); amount = "" }, modifier = Modifier.weight(1f)) { Text("Withdraw") }
+            Button(onClick = { onAdjust(account.id, amount, false, paidAccountId); amount = "" }, modifier = Modifier.weight(1f)) { Text("Add") }
+            OutlinedButton(onClick = { onAdjust(account.id, amount, true, paidAccountId); amount = "" }, modifier = Modifier.weight(1f)) { Text("Withdraw") }
         }
     }
 }
