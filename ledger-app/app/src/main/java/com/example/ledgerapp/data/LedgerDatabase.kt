@@ -95,6 +95,12 @@ data class AssetEntity(
     val name: String,
     val fieldsJson: String,
     val createdAt: Long,
+    /** ACTIVE, PLEDGED (held as security for a loan) or SOLD. */
+    @ColumnInfo(defaultValue = "ACTIVE") val status: String = "ACTIVE",
+    /** The open pledge loan while the asset is PLEDGED. */
+    val pledgedLoanId: String? = null,
+    /** The account the asset was paid from. Null for assets added before this was recorded. */
+    val paidFromAccountId: String? = null,
 )
 
 @Entity(tableName = "inventory")
@@ -104,6 +110,8 @@ data class InventoryEntity(
     val name: String,
     val fieldsJson: String,
     val createdAt: Long,
+    /** The account the item was paid from. Null for items added before this was recorded. */
+    val paidFromAccountId: String? = null,
 )
 
 @Entity(tableName = "pledges")
@@ -182,20 +190,29 @@ data class ChitEntity(
     @ColumnInfo(defaultValue = "12.0") val lendReinvestPct: Double = 12.0,
     /** "flat" or "period" (see AuctionCalc.kt). Null means "period". */
     val paymentModel: String? = null,
+    /** Auction analysis: step for the +/- buttons on a discount, in paise. */
+    @ColumnInfo(defaultValue = "1000000") val tickSizeMinor: Long = 1_000_000L,
 )
 
-/** One auction stage of a chit. Blank fields use the automatic value. [locked] is set by Finish. */
+/**
+ * One auction stage of a chit. Blank fields use the automatic value. Only the value typed last applies.
+ * [locked] is no longer used since Finish was removed; it stays so the table schema does not change.
+ */
 @Entity(tableName = "chit_stages", primaryKeys = ["chitId", "stageNo"])
 data class ChitStageEntity(
     val chitId: String,
     val stageNo: Int,
     /** Discount at this auction, in paise. Null means calculated from the minimum bid. */
     val discountMinor: Long?,
-    /** Months left for the bid. Null means automatic from instalments and interval. */
+    /** Months left for the bid. Null means automatic from the gaps between auctions. */
     val monthsForBid: Int?,
-    /** Amount paid per period for this stage, in paise. Null means net received ÷ instalments. */
+    /** Amount paid each month for this stage, in paise. Net received = this × instalments. Null means not typed. */
     val instalmentOverrideMinor: Long?,
     @ColumnInfo(defaultValue = "0") val locked: Boolean = false,
+    /** Months from the previous auction to this one. Null means the chit's default interval. */
+    val gapMonths: Int? = null,
+    /** Lending period in months, typed. Null means the automatic period. */
+    val lendMonths: Int? = null,
 )
 
 @Entity(tableName = "pf_accounts")
@@ -289,6 +306,8 @@ data class RecurringEntity(
     val endDate: String?,
     val lastPostedDate: String?,
     val createdAt: Long,
+    /** Notes copied onto each entry this rule posts. */
+    @ColumnInfo(defaultValue = "") val notes: String = "",
 )
 
 @Entity(tableName = "budgets")
@@ -360,6 +379,18 @@ data class EntryRow(
     val fieldsJson: String? = null,
 )
 
+/** One posting of a transaction that touches an account, for the account's transaction list. */
+data class AccountTxnRow(
+    val id: String,
+    val date: String,
+    val description: String,
+    val kind: String,
+    /** DEBIT raises the account balance, CREDIT lowers it. */
+    val side: String,
+    val amountMinor: Long,
+    val currency: String,
+)
+
 data class FxPostingRow(
     val accountRef: String,
     val side: String,
@@ -393,6 +424,329 @@ abstract class AccountDao {
 
     @Query("DELETE FROM entry_attachments WHERE id = :attachmentId")
     protected abstract suspend fun deleteAttachmentRow(attachmentId: String)
+
+    @Query("SELECT * FROM entry_attachments WHERE transactionId = :transactionId")
+    protected abstract suspend fun attachmentsOfTransaction(transactionId: String): List<EntryAttachmentEntity>
+
+    /** Deletes an entry with its postings and photo records. Returns the removed photos so their files can go too. */
+    @Transaction
+    open suspend fun deleteEntry(transactionId: String): List<EntryAttachmentEntity> {
+        val attachments = attachmentsOfTransaction(transactionId)
+        deletePostingsOf(transactionId)
+        attachments.forEach { deleteAttachmentRow(it.id) }
+        deleteTransactionRow(transactionId)
+        return attachments
+    }
+
+    @Query(
+        "SELECT COUNT(DISTINCT transactionId) FROM postings WHERE accountRef = 'ACCOUNT:' || :accountId " +
+            "AND transactionId NOT IN (SELECT transactionId FROM postings WHERE accountRef = 'EXTERNAL:OPENING_BALANCE')",
+    )
+    protected abstract suspend fun countEntriesBesidesOpening(accountId: String): Int
+
+    @Query(
+        "SELECT DISTINCT transactionId FROM postings WHERE accountRef = 'ACCOUNT:' || :accountId " +
+            "AND transactionId IN (SELECT transactionId FROM postings WHERE accountRef = 'EXTERNAL:OPENING_BALANCE')",
+    )
+    protected abstract suspend fun openingTransactionIdsOf(accountId: String): List<String>
+
+    @Query(
+        """
+        SELECT ledger_transactions.id AS id, ledger_transactions.date AS date,
+            ledger_transactions.description AS description, ledger_transactions.kind AS kind,
+            postings.side AS side, postings.amountMinor AS amountMinor, postings.currency AS currency
+        FROM postings
+        INNER JOIN ledger_transactions ON ledger_transactions.id = postings.transactionId
+        WHERE postings.accountRef = 'ACCOUNT:' || :accountId
+        ORDER BY ledger_transactions.date DESC, ledger_transactions.createdAt DESC
+        """,
+    )
+    abstract suspend fun getAccountTransactions(accountId: String): List<AccountTxnRow>
+
+    @Query("UPDATE assets SET fieldsJson = :fieldsJson WHERE id = :assetId")
+    protected abstract suspend fun setAssetFields(assetId: String, fieldsJson: String)
+
+    @Insert
+    protected abstract suspend fun insertValuation(valuation: AssetValuationEntity)
+
+    /**
+     * Records a revaluation: the new value is saved on the asset, the valuation is logged, and the ledger
+     * gets the asset and reserve postings. No cash or bank account is touched.
+     */
+    @Transaction
+    open suspend fun recordRevaluation(
+        transaction: LedgerTransactionEntity,
+        postings: List<PostingEntity>,
+        asset: AssetEntity,
+        fieldsJson: String,
+        valuation: AssetValuationEntity,
+    ) {
+        require(transaction.kind == "REVALUATION")
+        require(postings.size == 2)
+        require(postings.all { it.transactionId == transaction.id && it.amountMinor > 0 })
+        require(postings.map { it.side }.toSet() == setOf("DEBIT", "CREDIT"))
+        require(postings.none { it.accountRef.startsWith("ACCOUNT:") })
+        insertTransaction(transaction)
+        insertPostings(postings)
+        setAssetFields(asset.id, fieldsJson)
+        insertValuation(valuation)
+    }
+
+    @Insert
+    protected abstract suspend fun insertInventoryRow(item: InventoryEntity)
+
+    @Query("SELECT paidFromAccountId FROM inventory WHERE id = :itemId")
+    protected abstract suspend fun inventoryPaidFromOf(itemId: String): String?
+
+    @Query("UPDATE inventory SET paidFromAccountId = :accountId WHERE id = :itemId")
+    protected abstract suspend fun setInventoryPaidFrom(itemId: String, accountId: String)
+
+    /** Adds an item bought from an account. The money leaves that account and the item is recorded at its cost. */
+    @Transaction
+    open suspend fun recordInventoryPurchase(
+        item: InventoryEntity,
+        transaction: LedgerTransactionEntity,
+        postings: List<PostingEntity>,
+    ) {
+        require(transaction.kind == "WEALTH_PURCHASE")
+        require(postings.all { it.transactionId == transaction.id })
+        require(item.paidFromAccountId != null)
+        insertTransaction(transaction)
+        insertPostings(postings)
+        insertInventoryRow(item)
+    }
+
+    /** Records the paying account for an item added before that was kept. The money leaves that account now. */
+    @Transaction
+    open suspend fun linkInventoryPurchase(
+        itemId: String,
+        accountId: String,
+        transaction: LedgerTransactionEntity,
+        postings: List<PostingEntity>,
+    ) {
+        require(transaction.kind == "WEALTH_PURCHASE")
+        require(postings.all { it.transactionId == transaction.id })
+        require(inventoryPaidFromOf(itemId) == null)
+        insertTransaction(transaction)
+        insertPostings(postings)
+        setInventoryPaidFrom(itemId, accountId)
+    }
+
+    @Insert
+    protected abstract suspend fun insertAssetRow(asset: AssetEntity)
+
+    @Query("SELECT paidFromAccountId FROM assets WHERE id = :assetId")
+    protected abstract suspend fun paidFromOf(assetId: String): String?
+
+    @Query("UPDATE assets SET paidFromAccountId = :accountId WHERE id = :assetId")
+    protected abstract suspend fun setAssetPaidFrom(assetId: String, accountId: String)
+
+    /** Adds an asset bought from an account. The money leaves that account and the asset is recorded at its cost. */
+    @Transaction
+    open suspend fun recordAssetPurchase(
+        asset: AssetEntity,
+        transaction: LedgerTransactionEntity,
+        postings: List<PostingEntity>,
+    ) {
+        require(transaction.kind == "WEALTH_PURCHASE")
+        require(postings.all { it.transactionId == transaction.id })
+        require(asset.paidFromAccountId != null)
+        insertTransaction(transaction)
+        insertPostings(postings)
+        insertAssetRow(asset)
+    }
+
+    /**
+     * Records the paying account for an asset added before this was recorded. The money leaves that account
+     * as a posting dated when the asset was bought.
+     */
+    @Transaction
+    open suspend fun linkAssetPurchase(
+        assetId: String,
+        accountId: String,
+        transaction: LedgerTransactionEntity,
+        postings: List<PostingEntity>,
+    ) {
+        require(transaction.kind == "WEALTH_PURCHASE")
+        require(postings.all { it.transactionId == transaction.id })
+        require(paidFromOf(assetId) == null)
+        insertTransaction(transaction)
+        insertPostings(postings)
+        setAssetPaidFrom(assetId, accountId)
+    }
+
+    @Update
+    protected abstract suspend fun updatePfRow(pf: PfEntity)
+
+    /** A contribution to or withdrawal from a PF account. The PF balance and the cash account move together. */
+    @Transaction
+    open suspend fun recordPfMovement(
+        pf: PfEntity,
+        transaction: LedgerTransactionEntity,
+        postings: List<PostingEntity>,
+    ) {
+        require(transaction.kind == "WEALTH_TRANSFER")
+        require(postings.all { it.transactionId == transaction.id })
+        insertTransaction(transaction)
+        insertPostings(postings)
+        updatePfRow(pf)
+    }
+
+    @Insert
+    protected abstract suspend fun insertBorrowerRow(borrower: BorrowerEntity)
+
+    @Insert
+    protected abstract suspend fun insertLoanRow(loan: LoanEntity)
+
+    @Update
+    protected abstract suspend fun updateLoanRow(loan: LoanEntity)
+
+    /** Opens a loan given or taken, with its borrower when it is new. The money moves through the chosen account. */
+    @Transaction
+    open suspend fun recordLoanOpened(
+        borrower: BorrowerEntity?,
+        loan: LoanEntity,
+        transaction: LedgerTransactionEntity,
+        postings: List<PostingEntity>,
+    ) {
+        require(transaction.kind == "WEALTH_TRANSFER")
+        require(postings.all { it.transactionId == transaction.id })
+        insertTransaction(transaction)
+        insertPostings(postings)
+        if (borrower != null) insertBorrowerRow(borrower)
+        insertLoanRow(loan)
+    }
+
+    /** Records a repayment on a loan: the loan's outstanding amount and the postings move together. */
+    @Transaction
+    open suspend fun recordLoanRepayment(
+        loan: LoanEntity,
+        transaction: LedgerTransactionEntity,
+        postings: List<PostingEntity>,
+    ) {
+        require(transaction.kind == "WEALTH_TRANSFER")
+        require(postings.all { it.transactionId == transaction.id })
+        insertTransaction(transaction)
+        insertPostings(postings)
+        updateLoanRow(loan)
+    }
+
+    /** Moves money between an account and a holding, such as a trade. This is not income or expense. */
+    @Transaction
+    open suspend fun recordWealthTransfer(transaction: LedgerTransactionEntity, postings: List<PostingEntity>) {
+        require(transaction.kind == "WEALTH_TRANSFER")
+        require(transaction.description.isNotBlank())
+        require(postings.size == 2)
+        require(postings.all { it.transactionId == transaction.id && it.amountMinor > 0 })
+        require(postings.map { it.side }.toSet() == setOf("DEBIT", "CREDIT"))
+        require(postings.count { it.accountRef.startsWith("ACCOUNT:") } == 1)
+        insertTransaction(transaction)
+        insertPostings(postings)
+    }
+
+    /** Paid into chit funds, less prize money taken out. Used for net worth. */
+    @Query("SELECT COALESCE(SUM(CASE WHEN side = 'DEBIT' THEN amountMinor ELSE -amountMinor END), 0) FROM postings WHERE accountRef LIKE 'EXTERNAL:CHIT:%'")
+    abstract suspend fun chitLedgerTotal(): Long
+
+    @Query("SELECT status FROM assets WHERE id = :assetId")
+    protected abstract suspend fun assetStatusOf(assetId: String): String?
+
+    @Query("UPDATE assets SET status = :status, pledgedLoanId = :loanId WHERE id = :assetId")
+    protected abstract suspend fun setAssetPledgeState(assetId: String, status: String, loanId: String?)
+
+    @Insert
+    protected abstract suspend fun insertAssetPledge(pledge: AssetPledgeEntity)
+
+    @Insert
+    protected abstract suspend fun insertPledgeRepayment(repayment: PledgeRepaymentEntity)
+
+    @Query("UPDATE asset_pledges SET status = :status WHERE id = :pledgeId")
+    protected abstract suspend fun setPledgeStatus(pledgeId: String, status: String)
+
+    @Query("SELECT * FROM asset_pledges WHERE id = :pledgeId")
+    protected abstract suspend fun pledgeRow(pledgeId: String): AssetPledgeEntity?
+
+    /** Money owed on a pledge: credits to its liability account less debits (principal repaid). */
+    @Query(
+        "SELECT COALESCE(SUM(CASE WHEN side = 'CREDIT' THEN amountMinor ELSE -amountMinor END), 0) " +
+            "FROM postings WHERE accountRef = 'EXTERNAL:LIABILITY:' || :pledgeId",
+    )
+    protected abstract suspend fun liabilityBalanceOf(pledgeId: String): Long
+
+    @Query(
+        """
+        SELECT p.*, COALESCE((SELECT SUM(CASE WHEN po.side = 'CREDIT' THEN po.amountMinor ELSE -po.amountMinor END)
+            FROM postings po WHERE po.accountRef = 'EXTERNAL:LIABILITY:' || p.id), 0) AS outstandingMinor
+        FROM asset_pledges p
+        ORDER BY p.createdAt DESC
+        """,
+    )
+    abstract suspend fun getAssetPledges(): List<AssetPledgeInfo>
+
+    @Query("SELECT * FROM asset_pledge_repayments ORDER BY repaymentDate DESC, createdAt DESC")
+    abstract suspend fun getPledgeRepayments(): List<PledgeRepaymentEntity>
+
+    /**
+     * Books a pledge loan: the asset becomes PLEDGED and points at the loan. The money and fee postings
+     * are written in the same transaction, so a failure leaves nothing half-done.
+     */
+    @Transaction
+    open suspend fun createAssetPledge(
+        pledge: AssetPledgeEntity,
+        transaction: LedgerTransactionEntity,
+        postings: List<PostingEntity>,
+    ) {
+        require(transaction.kind == "PLEDGE_LOAN")
+        require(postings.all { it.transactionId == transaction.id })
+        require(assetStatusOf(pledge.assetId) == "ACTIVE")
+        insertTransaction(transaction)
+        insertPostings(postings)
+        insertAssetPledge(pledge)
+        setAssetPledgeState(pledge.assetId, "PLEDGED", pledge.id)
+    }
+
+    /**
+     * Records a repayment. Returns true when this payment clears the loan: the pledge is closed and the
+     * asset goes back to ACTIVE.
+     */
+    @Transaction
+    open suspend fun recordPledgeRepayment(
+        repayment: PledgeRepaymentEntity,
+        transaction: LedgerTransactionEntity,
+        postings: List<PostingEntity>,
+    ): Boolean {
+        require(transaction.kind == "PLEDGE_REPAYMENT")
+        require(postings.all { it.transactionId == transaction.id })
+        val pledge = checkNotNull(pledgeRow(repayment.pledgeId))
+        require(pledge.status == "OPEN")
+        val outstanding = liabilityBalanceOf(pledge.id)
+        require(repayment.principalMinor <= outstanding)
+        insertTransaction(transaction)
+        insertPostings(postings)
+        insertPledgeRepayment(repayment)
+        if (outstanding - repayment.principalMinor != 0L) return false
+        setPledgeStatus(pledge.id, "CLOSED")
+        setAssetPledgeState(pledge.assetId, "ACTIVE", null)
+        return true
+    }
+
+    @Query("DELETE FROM accounts WHERE id = :accountId")
+    protected abstract suspend fun deleteAccountRow(accountId: String)
+
+    /**
+     * Deletes an account together with its opening balance. Returns false, and changes nothing,
+     * when the account has any other entry, because deleting a transfer would change another account too.
+     */
+    @Transaction
+    open suspend fun deleteAccountIfUnused(accountId: String): Boolean {
+        if (countEntriesBesidesOpening(accountId) > 0) return false
+        openingTransactionIdsOf(accountId).forEach { id ->
+            deletePostingsOf(id)
+            deleteTransactionRow(id)
+        }
+        deleteAccountRow(accountId)
+        return true
+    }
 
     @Query("SELECT * FROM entry_attachments ORDER BY createdAt")
     abstract suspend fun getAllAttachments(): List<EntryAttachmentEntity>
@@ -934,6 +1288,20 @@ fun seedDefaultSubCategories(db: SupportSQLiteDatabase) {
     }
 }
 
+val MIGRATION_18_19 = object : Migration(18, 19) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `recurring_entries` ADD COLUMN `notes` TEXT NOT NULL DEFAULT ''")
+    }
+}
+
+val MIGRATION_17_18 = object : Migration(17, 18) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `chits` ADD COLUMN `tickSizeMinor` INTEGER NOT NULL DEFAULT 1000000")
+        db.execSQL("ALTER TABLE `chit_stages` ADD COLUMN `gapMonths` INTEGER")
+        db.execSQL("ALTER TABLE `chit_stages` ADD COLUMN `lendMonths` INTEGER")
+    }
+}
+
 val MIGRATION_16_17 = object : Migration(16, 17) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL("ALTER TABLE `chits` ADD COLUMN `borrowRatePct` REAL NOT NULL DEFAULT 12.0")
@@ -1032,6 +1400,9 @@ abstract class CustomCategoryDao {
         LedgerTransactionEntity::class,
         PostingEntity::class,
         AssetEntity::class,
+        AssetValuationEntity::class,
+        AssetPledgeEntity::class,
+        PledgeRepaymentEntity::class,
         InventoryEntity::class,
         PledgeEntity::class,
         BorrowerEntity::class,
@@ -1055,7 +1426,7 @@ abstract class CustomCategoryDao {
         SubCategoryEntity::class,
         PledgePaymentEntity::class,
     ],
-    version = 17,
+    version = 23,
     exportSchema = false,
 )
 abstract class LedgerDatabase : RoomDatabase() {
@@ -1109,8 +1480,103 @@ abstract class LedgerDatabase : RoomDatabase() {
                         seedDefaultSubCategories(db)
                     }
                 })
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23)
                 .build()
         }
     }
 }
+
+/** One revaluation of an asset: its value before and after, and the change. */
+@Entity(tableName = "asset_valuations")
+data class AssetValuationEntity(
+    @PrimaryKey val id: String,
+    val assetId: String,
+    val valuationDate: String,
+    val previousValueMinor: Long,
+    val newValueMinor: Long,
+    val deltaMinor: Long,
+    val createdAt: Long,
+)
+
+val MIGRATION_19_20 = object : Migration(19, 20) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `asset_valuations` (`id` TEXT NOT NULL, `assetId` TEXT NOT NULL, " +
+                "`valuationDate` TEXT NOT NULL, `previousValueMinor` INTEGER NOT NULL, `newValueMinor` INTEGER NOT NULL, " +
+                "`deltaMinor` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        )
+    }
+}
+
+/** A loan taken against an asset. [status] is OPEN until the principal is repaid, then CLOSED. */
+@Entity(tableName = "asset_pledges")
+data class AssetPledgeEntity(
+    @PrimaryKey val id: String,
+    val assetId: String,
+    val lender: String,
+    val sanctionedMinor: Long,
+    val feeMinor: Long,
+    val depositAccountId: String,
+    val ratePct: Double,
+    val startDate: String,
+    val status: String,
+    val createdAt: Long,
+)
+
+/** A pledge loan with the principal still owed, as read for the asset screen and net worth. */
+data class AssetPledgeInfo(
+    val id: String,
+    val assetId: String,
+    val lender: String,
+    val sanctionedMinor: Long,
+    val feeMinor: Long,
+    val depositAccountId: String,
+    val ratePct: Double,
+    val startDate: String,
+    val status: String,
+    val createdAt: Long,
+    val outstandingMinor: Long,
+)
+
+/** One repayment: principal reduces the loan, interest is an expense. */
+@Entity(tableName = "asset_pledge_repayments")
+data class PledgeRepaymentEntity(
+    @PrimaryKey val id: String,
+    val pledgeId: String,
+    val repaymentDate: String,
+    val principalMinor: Long,
+    val interestMinor: Long,
+    val ledgerTransactionId: String,
+    val createdAt: Long,
+)
+
+val MIGRATION_20_21 = object : Migration(20, 21) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `assets` ADD COLUMN `status` TEXT NOT NULL DEFAULT 'ACTIVE'")
+        db.execSQL("ALTER TABLE `assets` ADD COLUMN `pledgedLoanId` TEXT")
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `asset_pledges` (`id` TEXT NOT NULL, `assetId` TEXT NOT NULL, " +
+                "`lender` TEXT NOT NULL, `sanctionedMinor` INTEGER NOT NULL, `feeMinor` INTEGER NOT NULL, " +
+                "`depositAccountId` TEXT NOT NULL, `ratePct` REAL NOT NULL, `startDate` TEXT NOT NULL, " +
+                "`status` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `asset_pledge_repayments` (`id` TEXT NOT NULL, `pledgeId` TEXT NOT NULL, " +
+                "`repaymentDate` TEXT NOT NULL, `principalMinor` INTEGER NOT NULL, `interestMinor` INTEGER NOT NULL, " +
+                "`ledgerTransactionId` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        )
+    }
+}
+
+val MIGRATION_21_22 = object : Migration(21, 22) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `assets` ADD COLUMN `paidFromAccountId` TEXT")
+    }
+}
+
+val MIGRATION_22_23 = object : Migration(22, 23) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `inventory` ADD COLUMN `paidFromAccountId` TEXT")
+    }
+}
+

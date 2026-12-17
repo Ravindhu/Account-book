@@ -12,10 +12,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -30,6 +32,8 @@ import androidx.compose.ui.unit.dp
 import com.example.ledgerapp.assets.AssetField
 import com.example.ledgerapp.assets.parseRupees
 import com.example.ledgerapp.data.PfEntity
+import com.example.ledgerapp.data.AccountWithBalance
+import com.example.ledgerapp.data.AccountType
 import com.example.ledgerapp.data.SymbolPriceEntity
 import com.example.ledgerapp.data.TradeEntity
 import com.example.ledgerapp.trading.Holding
@@ -54,8 +58,9 @@ private val TRADE_FIELDS = listOf(
 @Composable
 fun PfScreen(
     accounts: List<PfEntity>,
+    cashAccounts: List<AccountWithBalance>,
     onAdd: () -> Unit,
-    onAdjust: (id: String, amountText: String, withdraw: Boolean) -> Unit,
+    onAdjust: (id: String, amountText: String, withdraw: Boolean, accountId: String?) -> Unit,
     onBack: () -> Unit,
 ) {
     val total = accounts.sumOf { it.balanceMinor }
@@ -67,21 +72,28 @@ fun PfScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         ScreenHeader("PF (EPF, PPF, VPF)", onBack)
-        NetWorthToggle(NetWorthModules.PF, "PF in net worth")
         AppCard {
             MutedText("Net total, PF accounts")
             Text(formatInr(total), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
             MutedText("Balance = contributions + interest − withdrawals")
         }
-        accounts.forEach { account -> PfCard(account, onAdjust) }
+        accounts.forEach { account -> PfCard(account, cashAccounts, onAdjust) }
         if (accounts.isEmpty()) MutedText("No PF accounts yet.")
         Button(onClick = onAdd, modifier = Modifier.fillMaxWidth()) { Text("+ Add PF account") }
     }
 }
 
 @Composable
-private fun PfCard(account: PfEntity, onAdjust: (String, String, Boolean) -> Unit) {
+private fun PfCard(
+    account: PfEntity,
+    cashAccounts: List<AccountWithBalance>,
+    onAdjust: (String, String, Boolean, String?) -> Unit,
+) {
     var amount by remember(account.id) { mutableStateOf("") }
+    val liquidAccounts = cashAccounts.filter {
+        it.account.type != AccountType.SECURITY_DEPOSIT.name && it.account.type != AccountType.DEMAT_CASH.name
+    }
+    var paidAccountId by remember(account.id) { mutableStateOf(liquidAccounts.firstOrNull()?.account?.id ?: "") }
     AppCard {
         Row(horizontalArrangement = Arrangement.SpaceBetween) {
             Column(modifier = Modifier.weight(1f)) {
@@ -103,9 +115,11 @@ private fun PfCard(account: PfEntity, onAdjust: (String, String, Boolean) -> Uni
                 modifier = Modifier.weight(1f),
             )
         }
+        MutedText("Money moves to or from this account:")
+        AccountChoice(liquidAccounts, paidAccountId) { paidAccountId = it }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { onAdjust(account.id, amount, false); amount = "" }, modifier = Modifier.weight(1f)) { Text("Add") }
-            OutlinedButton(onClick = { onAdjust(account.id, amount, true); amount = "" }, modifier = Modifier.weight(1f)) { Text("Withdraw") }
+            Button(onClick = { onAdjust(account.id, amount, false, paidAccountId); amount = "" }, modifier = Modifier.weight(1f)) { Text("Add") }
+            OutlinedButton(onClick = { onAdjust(account.id, amount, true, paidAccountId); amount = "" }, modifier = Modifier.weight(1f)) { Text("Withdraw") }
         }
     }
 }
@@ -121,18 +135,24 @@ fun PfFormScreen(onBack: () -> Unit, onSave: (Map<String, String>) -> Unit) {
     )
 }
 
+/** One place for equity and demat: the portfolio value, holdings, demat balances and trades. */
 @Composable
 fun TradingScreen(
     holdings: List<Holding>,
     trades: List<TradeEntity>,
+    dematAccounts: List<AccountWithBalance>,
     onSetPrice: (symbol: String, priceText: String) -> Unit,
     onRecordTrade: () -> Unit,
     onBack: () -> Unit,
 ) {
     val valued = holdings.filter { it.valueMinor != null }
-    val valueTotal = valued.sumOf { it.valueMinor ?: 0L }
+    val holdingsValue = valued.sumOf { it.valueMinor ?: 0L }
     val costTotal = valued.sumOf { it.costMinor }
+    val unrealised = holdingsValue - costTotal
     val realisedTotal = holdings.sumOf { it.realisedMinor }
+    val dematCash = dematAccounts.sumOf { it.balanceMinor }
+    val unpriced = holdings.count { it.valueMinor == null }
+    var priceFor by remember { mutableStateOf<Holding?>(null) }
 
     Column(
         modifier = Modifier
@@ -141,16 +161,33 @@ fun TradingScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        ScreenHeader("Trading", onBack)
-        NetWorthToggle(NetWorthModules.TRADING, "Demat and trading in net worth")
+        ScreenHeader("Portfolio", onBack)
         AppCard {
-            MutedText("Net total, trading (holdings with a price)")
-            Text(formatInr(valueTotal), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-            MutedText("Cost ${formatInr(costTotal)} · Unrealised ${formatInr(valueTotal - costTotal)}")
-            MutedText("Realised so far ${formatInr(realisedTotal)}")
+            MutedText("Portfolio value")
+            Text(formatInr(holdingsValue + dematCash), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+            MutedText("Holdings ${formatInr(holdingsValue)} · Demat cash ${formatInr(dematCash)}")
+            MutedText("Invested ${formatInr(costTotal)} · Unrealised ${signedInr(unrealised)}" + gainPct(unrealised, costTotal))
+            MutedText("Realised so far ${signedInr(realisedTotal)}")
+            if (unpriced > 0) {
+                MutedText("$unpriced holding${if (unpriced == 1) "" else "s"} without a price ${if (unpriced == 1) "is" else "are"} left out of the value.")
+            }
         }
-        holdings.forEach { h -> HoldingCard(h, onSetPrice) }
+
+        Text("Holdings", fontWeight = FontWeight.SemiBold)
         if (holdings.isEmpty()) MutedText("No holdings yet. Record a trade to start.")
+        holdings.forEach { h -> HoldingRow(h) { priceFor = it } }
+
+        if (dematAccounts.isNotEmpty()) {
+            Text("Demat accounts", fontWeight = FontWeight.SemiBold)
+            AppCard {
+                dematAccounts.forEach { row ->
+                    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(row.account.name)
+                        Text(formatInr(row.balanceMinor), fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
 
         Text("Trades", fontWeight = FontWeight.SemiBold)
         AppCard {
@@ -159,7 +196,7 @@ fun TradingScreen(
                 Row(horizontalArrangement = Arrangement.SpaceBetween) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("${t.side.lowercase().replaceFirstChar { it.uppercase() }} ${t.symbol}", fontWeight = FontWeight.SemiBold)
-                        MutedText("${t.kind} · ${t.tradeDate} · ${t.quantity} @ ${formatInr(t.priceMinor)}")
+                        MutedText("${t.tradeDate} · ${t.quantity} @ ${formatInr(t.priceMinor)}")
                     }
                     Text(formatInr(Math.round(t.quantity * t.priceMinor)))
                 }
@@ -167,11 +204,18 @@ fun TradingScreen(
         }
         Button(onClick = onRecordTrade, modifier = Modifier.fillMaxWidth()) { Text("+ Record trade") }
     }
+
+    priceFor?.let { h ->
+        PriceDialog(
+            symbol = h.symbol,
+            onSave = { text -> onSetPrice(h.symbol, text) },
+            onDismiss = { priceFor = null },
+        )
+    }
 }
 
 @Composable
-private fun HoldingCard(h: Holding, onSetPrice: (String, String) -> Unit) {
-    var priceText by remember(h.symbol) { mutableStateOf("") }
+private fun HoldingRow(h: Holding, onOpenPrice: (Holding) -> Unit) {
     AppCard {
         Row(horizontalArrangement = Arrangement.SpaceBetween) {
             Column(modifier = Modifier.weight(1f)) {
@@ -179,23 +223,48 @@ private fun HoldingCard(h: Holding, onSetPrice: (String, String) -> Unit) {
                 MutedText("${h.quantity} shares · cost ${formatInr(h.costMinor)}")
             }
             Column(horizontalAlignment = Alignment.End) {
-                Text(h.valueMinor?.let { formatInr(it) } ?: "Enter price", fontWeight = FontWeight.SemiBold)
-                h.unrealisedMinor?.let { MutedText("Unrealised ${formatInr(it)}") }
+                Text(h.valueMinor?.let { formatInr(it) } ?: "No price", fontWeight = FontWeight.SemiBold)
+                h.unrealisedMinor?.let { MutedText("Unrealised ${signedInr(it)}${gainPct(it, h.costMinor)}") }
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                value = priceText,
-                onValueChange = { priceText = it },
-                label = { Text("Price now (₹)") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                modifier = Modifier.weight(1f),
-            )
-            Button(onClick = { onSetPrice(h.symbol, priceText) }) { Text("Save") }
+        OutlinedButton(onClick = { onOpenPrice(h) }, modifier = Modifier.fillMaxWidth()) {
+            Text(if (h.valueMinor == null) "Enter price" else "Update price")
         }
     }
 }
+
+@Composable
+private fun PriceDialog(symbol: String, onSave: (String) -> Unit, onDismiss: () -> Unit) {
+    var text by remember(symbol) { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Price of $symbol") },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                label = { Text("Price now (₹)") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                onSave(text)
+                onDismiss()
+            }) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+/** A gain or loss with its sign, e.g. "+₹1,200" or "−₹300". */
+private fun signedInr(minor: Long): String = (if (minor < 0L) "−" else "+") + formatInr(kotlin.math.abs(minor))
+
+/** The gain or loss as a share of cost, for display after the amount. Empty when there is no cost. */
+private fun gainPct(gainMinor: Long, costMinor: Long): String =
+    if (costMinor <= 0L) "" else " (" + "%+.1f%%".format(gainMinor * 100.0 / costMinor) + ")"
 
 @Composable
 fun TradeFormScreen(accountNames: List<String>, onBack: () -> Unit, onSave: (Map<String, String>) -> Unit) {

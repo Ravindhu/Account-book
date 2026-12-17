@@ -1,5 +1,17 @@
 package com.example.ledgerapp.ui
 
+import com.example.ledgerapp.assets.parseRupees
+import com.example.ledgerapp.assets.AssetPledgeDraft
+import com.example.ledgerapp.assets.PledgeRepaymentDraft
+import com.example.ledgerapp.assets.pledgeProblem
+import com.example.ledgerapp.assets.repaymentProblem
+import com.example.ledgerapp.data.AccountType
+import com.example.ledgerapp.data.AccountWithBalance
+import com.example.ledgerapp.data.AssetPledgeInfo
+import com.example.ledgerapp.data.PledgeRepaymentEntity
+import com.example.ledgerapp.assets.accruedInterestEstimate
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
 import com.example.ledgerapp.networth.NetWorthModules
 
 import androidx.compose.foundation.clickable
@@ -16,6 +28,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -61,7 +74,6 @@ fun AssetsScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         ScreenHeader("Assets", onBack)
-        NetWorthToggle(NetWorthModules.ASSETS, "Assets in net worth")
         AppCard {
             MutedText("Net total, all assets")
             Text(formatInr(total), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
@@ -140,11 +152,17 @@ fun AssetPickScreen(onPick: (AssetType) -> Unit, onBack: () -> Unit) {
 @Composable
 fun AssetFormScreen(
     type: AssetType,
+    accounts: List<AccountWithBalance>,
     onBack: () -> Unit,
-    onSave: (name: String, values: Map<String, String>) -> Unit,
+    onSave: (name: String, values: Map<String, String>, paidFromAccountId: String?) -> Unit,
 ) {
     val values = remember(type) { mutableStateMapOf<String, String>() }
     var error by remember { mutableStateOf<String?>(null) }
+    var paidFromId by remember(type) { mutableStateOf("") }
+    val cost = calcAsset(type, values.toMap()).value ?: 0L
+    val liquidAccounts = accounts.filter {
+        it.account.type != AccountType.SECURITY_DEPOSIT.name && it.account.type != AccountType.DEMAT_CASH.name
+    }
 
     Column(
         modifier = Modifier
@@ -163,6 +181,15 @@ fun AssetFormScreen(
                 Spacer(Modifier.height(10.dp))
             }
         }
+        if (cost > 0L) {
+            AppCard {
+                MutedText("Paid from. The money leaves this account when the asset is added.")
+                AccountChoice(liquidAccounts, paidFromId) {
+                    paidFromId = it
+                    error = null
+                }
+            }
+        }
         error?.let { Text(it, color = ExpenseRed) }
         Button(
             onClick = {
@@ -171,7 +198,11 @@ fun AssetFormScreen(
                     error = "Enter a name."
                     return@Button
                 }
-                onSave(name, values.toMap())
+                if (cost > 0L && paidFromId.isBlank()) {
+                    error = "Choose the account this was paid from."
+                    return@Button
+                }
+                onSave(name, values.toMap(), paidFromId.takeIf { cost > 0L })
             },
             modifier = Modifier.fillMaxWidth(),
             colors = ButtonDefaults.buttonColors(containerColor = Teal),
@@ -231,9 +262,39 @@ fun AssetFieldInput(field: FormField, value: String, onChange: (String) -> Unit)
 }
 
 @Composable
-fun AssetDetailScreen(asset: AssetEntity, onBack: () -> Unit) {
+fun AssetDetailScreen(
+    asset: AssetEntity,
+    onBack: () -> Unit,
+    onRevalue: (Long, LocalDate) -> Unit,
+    pledge: AssetPledgeInfo? = null,
+    repayments: List<PledgeRepaymentEntity> = emptyList(),
+    accounts: List<AccountWithBalance> = emptyList(),
+    onPledge: (AssetPledgeDraft) -> Unit = {},
+    onRepay: (PledgeRepaymentDraft) -> Unit = {},
+    onLinkPaidFrom: (String) -> Unit = {},
+) {
+    var showLink by remember { mutableStateOf(false) }
+    var linkAccountId by remember { mutableStateOf("") }
     val type = AssetType.valueOf(asset.type)
     val workings = calcAsset(type, decodeAssetFields(asset.fieldsJson))
+    var showRevalue by remember { mutableStateOf(false) }
+    var newValueText by remember { mutableStateOf("") }
+    var valuationDate by remember { mutableStateOf(LocalDate.now()) }
+    var revalueError by remember { mutableStateOf<String?>(null) }
+    var showPledge by remember { mutableStateOf(false) }
+    var showRepay by remember { mutableStateOf(false) }
+    var lenderText by remember { mutableStateOf("") }
+    var sanctionedText by remember { mutableStateOf("") }
+    var feeText by remember { mutableStateOf("") }
+    var rateText by remember { mutableStateOf("") }
+    var pledgeAccountId by remember { mutableStateOf("") }
+    var pledgeStart by remember { mutableStateOf(LocalDate.now()) }
+    var pledgeError by remember { mutableStateOf<String?>(null) }
+    var repayDate by remember { mutableStateOf(LocalDate.now()) }
+    var principalText by remember { mutableStateOf("") }
+    var interestText by remember { mutableStateOf("") }
+    var repayAccountId by remember { mutableStateOf("") }
+    var repayError by remember { mutableStateOf<String?>(null) }
 
     Column(
         modifier = Modifier
@@ -252,6 +313,261 @@ fun AssetDetailScreen(asset: AssetEntity, onBack: () -> Unit) {
             )
             MutedText("Net value after deductions")
         }
+        Button(
+            onClick = {
+                newValueText = ""
+                valuationDate = LocalDate.now()
+                revalueError = null
+                showRevalue = true
+            },
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Update value") }
+        // Deposit and repayment accounts: cash and bank accounts only, not deposits or demat cash.
+        val liquidAccounts = accounts.filter {
+            it.account.type != AccountType.SECURITY_DEPOSIT.name && it.account.type != AccountType.DEMAT_CASH.name
+        }
+        val paidFromName = accounts.firstOrNull { it.account.id == asset.paidFromAccountId }?.account?.name
+        AppCard {
+            if (paidFromName != null) {
+                Row(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Paid from")
+                    Text(paidFromName, fontWeight = FontWeight.SemiBold)
+                }
+            } else {
+                MutedText("Paid from: not recorded yet. Recording it takes the cost out of that account's balance.")
+                OutlinedButton(
+                    onClick = {
+                        linkAccountId = accounts.firstOrNull { it.account.type != AccountType.SECURITY_DEPOSIT.name && it.account.type != AccountType.DEMAT_CASH.name }?.account?.id ?: ""
+                        showLink = true
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = (workings.value ?: 0L) > 0L,
+                ) { Text("Record paying account") }
+            }
+        }
+        if (showLink) {
+            val costNow = workings.value ?: 0L
+            AlertDialog(
+                onDismissRequest = { showLink = false },
+                title = { Text("Record paying account") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        AccountChoice(
+                            accounts.filter { it.account.type != AccountType.SECURITY_DEPOSIT.name && it.account.type != AccountType.DEMAT_CASH.name },
+                            linkAccountId,
+                        ) { linkAccountId = it }
+                        MutedText("This takes ${formatInr(costNow)} out of the chosen account, dated when the asset was added.")
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        if (linkAccountId.isBlank()) return@TextButton
+                        onLinkPaidFrom(linkAccountId)
+                        showLink = false
+                    }) { Text("Record") }
+                },
+                dismissButton = { TextButton(onClick = { showLink = false }) { Text("Cancel") } },
+            )
+        }
+        if (asset.status == "ACTIVE") {
+            OutlinedButton(
+                onClick = {
+                    lenderText = ""
+                    sanctionedText = ""
+                    feeText = ""
+                    rateText = ""
+                    pledgeAccountId = liquidAccounts.firstOrNull()?.account?.id ?: ""
+                    pledgeStart = LocalDate.now()
+                    pledgeError = null
+                    showPledge = true
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Pledge for a loan") }
+        }
+        pledge?.takeIf { asset.status == "PLEDGED" }?.let { loan ->
+            AppCard {
+                Text("Pledged to ${loan.lender}", fontWeight = FontWeight.SemiBold)
+                Row(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Still owed")
+                    Text(formatInr(loan.outstandingMinor), fontWeight = FontWeight.SemiBold, color = ExpenseRed)
+                }
+                Row(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Loan amount")
+                    Text(formatInr(loan.sanctionedMinor))
+                }
+                Row(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Interest rate")
+                    Text("${loan.ratePct}% a year")
+                }
+                Row(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Started")
+                    Text(loan.startDate)
+                }
+                val paidTill = repayments.maxOfOrNull { java.time.LocalDate.parse(it.repaymentDate) }
+                    ?: java.time.LocalDate.parse(loan.startDate)
+                val accrued = accruedInterestEstimate(loan.outstandingMinor, loan.ratePct, paidTill, LocalDate.now())
+                Row(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Interest built up (estimate)")
+                    Text(formatInr(accrued))
+                }
+                MutedText("Estimate since $paidTill. Booked only when you record a repayment.")
+                val myRepayments = repayments.filter { it.pledgeId == loan.id }
+                if (myRepayments.isNotEmpty()) {
+                    Text("Repayments", fontWeight = FontWeight.SemiBold)
+                    myRepayments.forEach { r ->
+                        Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("${r.repaymentDate}  ·  interest ${formatInr(r.interestMinor)}")
+                            Text(formatInr(r.principalMinor))
+                        }
+                    }
+                }
+                MutedText("The asset is free again once the loan is fully repaid.")
+                Button(
+                    onClick = {
+                        repayDate = LocalDate.now()
+                        principalText = ""
+                        interestText = ""
+                        repayAccountId = liquidAccounts.firstOrNull()?.account?.id ?: ""
+                        repayError = null
+                        showRepay = true
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Record repayment") }
+            }
+        }
+        if (showPledge) {
+            AlertDialog(
+                onDismissRequest = { showPledge = false },
+                title = { Text("Pledge ${asset.name}") },
+                text = {
+                    Column(
+                        modifier = Modifier.verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = lenderText,
+                            onValueChange = { lenderText = it; pledgeError = null },
+                            label = { Text("Lender name") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = sanctionedText,
+                            onValueChange = { sanctionedText = it; pledgeError = null },
+                            label = { Text("Loan amount received (₹)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = feeText,
+                            onValueChange = { feeText = it; pledgeError = null },
+                            label = { Text("Processing fee (₹, optional)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = rateText,
+                            onValueChange = { rateText = it; pledgeError = null },
+                            label = { Text("Interest rate (% a year)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        DateField(
+                            label = "Start date",
+                            value = pledgeStart,
+                            onChange = { pledgeStart = it },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        MutedText("The money goes into this account:")
+                        AccountChoice(liquidAccounts, pledgeAccountId) { pledgeAccountId = it; pledgeError = null }
+                        MutedText("The asset is marked as pledged. The loan is recorded as a liability.")
+                        pledgeError?.let { Text(it, color = ExpenseRed) }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val draft = AssetPledgeDraft(
+                            lender = lenderText,
+                            sanctionedMinor = parseRupees(sanctionedText),
+                            feeMinor = parseRupees(feeText),
+                            accountId = pledgeAccountId,
+                            ratePct = rateText.trim().toDoubleOrNull() ?: -1.0,
+                            startDate = pledgeStart,
+                        )
+                        val problem = pledgeProblem(draft)
+                        if (problem != null) {
+                            pledgeError = problem
+                            return@TextButton
+                        }
+                        onPledge(draft)
+                        showPledge = false
+                    }) { Text("Pledge") }
+                },
+                dismissButton = { TextButton(onClick = { showPledge = false }) { Text("Cancel") } },
+            )
+        }
+        if (showRepay && pledge != null) {
+            AlertDialog(
+                onDismissRequest = { showRepay = false },
+                title = { Text("Record repayment") },
+                text = {
+                    Column(
+                        modifier = Modifier.verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        MutedText("Still owed: ${formatInr(pledge.outstandingMinor)}")
+                        DateField(
+                            label = "Payment date",
+                            value = repayDate,
+                            onChange = { repayDate = it },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = principalText,
+                            onValueChange = { principalText = it; repayError = null },
+                            label = { Text("Principal repaid (₹)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = interestText,
+                            onValueChange = { interestText = it; repayError = null },
+                            label = { Text("Interest paid (₹)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        MutedText("Paid from:")
+                        AccountChoice(liquidAccounts, repayAccountId) { repayAccountId = it; repayError = null }
+                        MutedText("Principal reduces the loan. Interest is booked as an expense.")
+                        repayError?.let { Text(it, color = ExpenseRed) }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val draft = PledgeRepaymentDraft(
+                            date = repayDate,
+                            principalMinor = parseRupees(principalText),
+                            interestMinor = parseRupees(interestText),
+                            accountId = repayAccountId,
+                        )
+                        val balance = liquidAccounts.firstOrNull { it.account.id == repayAccountId }?.balanceMinor ?: 0L
+                        val problem = repaymentProblem(draft, pledge.outstandingMinor, balance)
+                        if (problem != null) {
+                            repayError = problem
+                            return@TextButton
+                        }
+                        onRepay(draft)
+                        showRepay = false
+                    }) { Text("Save") }
+                },
+                dismissButton = { TextButton(onClick = { showRepay = false }) { Text("Cancel") } },
+            )
+        }
         workings.returns?.let { r ->
             AppCard {
                 Text("Return", fontWeight = FontWeight.SemiBold)
@@ -265,6 +581,57 @@ fun AssetDetailScreen(asset: AssetEntity, onBack: () -> Unit) {
                 }
                 r.note?.let { MutedText(it) }
             }
+        }
+        if (showRevalue) {
+            val newMinor = parseRupees(newValueText)
+            val bookValue = workings.value ?: 0L
+            val delta = newMinor - bookValue
+            AlertDialog(
+                onDismissRequest = { showRevalue = false },
+                title = { Text("Update value") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        DateField(
+                            label = "Valuation date",
+                            value = valuationDate,
+                            onChange = { valuationDate = it },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = newValueText,
+                            onValueChange = {
+                                newValueText = it
+                                revalueError = null
+                            },
+                            label = { Text("New market value (₹)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        MutedText("Current book value: ${workings.value?.let { formatInr(it) } ?: "Not valued"}")
+                        if (newValueText.isNotBlank()) {
+                            Text(
+                                "Gain or loss: " + (if (delta < 0L) "−" else "+") + formatInr(kotlin.math.abs(delta)),
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (delta < 0L) ExpenseRed else IncomeGreen,
+                            )
+                        }
+                        MutedText("This is not cash. No bank or cash balance changes.")
+                        revalueError?.let { Text(it, color = ExpenseRed) }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        if (newValueText.isBlank()) {
+                            revalueError = "Enter the new market value."
+                            return@TextButton
+                        }
+                        onRevalue(newMinor, valuationDate)
+                        showRevalue = false
+                    }) { Text("Save") }
+                },
+                dismissButton = { TextButton(onClick = { showRevalue = false }) { Text("Cancel") } },
+            )
         }
         AppCard {
             Text("Workings", fontWeight = FontWeight.SemiBold)
@@ -285,3 +652,72 @@ fun AssetDetailScreen(asset: AssetEntity, onBack: () -> Unit) {
         }
     }
 }
+
+/** A row of account chips; the selected one is highlighted. */
+@Composable
+fun AccountChoice(accounts: List<AccountWithBalance>, selectedId: String, onSelect: (String) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        accounts.forEach { row ->
+            FilterChip(
+                selected = row.account.id == selectedId,
+                onClick = { onSelect(row.account.id) },
+                label = { Text(row.account.name) },
+            )
+        }
+    }
+}
+
+/**
+ * Shows the account an item was paid from. Items added before that was kept get a one-time
+ * "record paying account" step, which takes the cost out of that account, dated when the item was added.
+ */
+@Composable
+fun PaidFromSection(cost: Long, paidFromName: String?, accounts: List<AccountWithBalance>, onLink: (String) -> Unit) {
+    var showLink by remember { mutableStateOf(false) }
+    var linkAccountId by remember { mutableStateOf("") }
+    val liquidAccounts = accounts.filter {
+        it.account.type != AccountType.SECURITY_DEPOSIT.name && it.account.type != AccountType.DEMAT_CASH.name
+    }
+    AppCard {
+        if (paidFromName != null) {
+            Row(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Paid from")
+                Text(paidFromName, fontWeight = FontWeight.SemiBold)
+            }
+        } else {
+            MutedText("Paid from: not recorded yet. Recording it takes the cost out of that account's balance.")
+            OutlinedButton(
+                onClick = {
+                    linkAccountId = liquidAccounts.firstOrNull()?.account?.id ?: ""
+                    showLink = true
+                },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = cost > 0L,
+            ) { Text("Record paying account") }
+        }
+    }
+    if (showLink) {
+        AlertDialog(
+            onDismissRequest = { showLink = false },
+            title = { Text("Record paying account") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    AccountChoice(liquidAccounts, linkAccountId) { linkAccountId = it }
+                    MutedText("This takes ${formatInr(cost)} out of the chosen account, dated when the item was added.")
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (linkAccountId.isBlank()) return@TextButton
+                    onLink(linkAccountId)
+                    showLink = false
+                }) { Text("Record") }
+            },
+            dismissButton = { TextButton(onClick = { showLink = false }) { Text("Cancel") } },
+        )
+    }
+}
+

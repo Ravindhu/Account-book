@@ -4,8 +4,10 @@ import android.graphics.Paint
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.Alignment
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -15,8 +17,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -31,18 +34,25 @@ data class PieSlice(
     val unspent: Boolean = false,
 )
 
+/** Keeps a slice label short enough to sit beside the pie. */
+private fun shortLabel(label: String, max: Int = 14): String =
+    if (label.length <= max) label else label.take(max - 1) + "…"
+
 /**
- * Pie chart that turns when dragged. Each slice is labelled with its name and its share of [base].
+ * Pie chart that turns when dragged. The slices turn; their labels stay upright and readable, placed at the
+ * slice's current angle. Each label shows the name and the share of [base]. Colours come from the theme.
  */
 @Composable
 fun RotatingPie(slices: List<PieSlice>, base: Long, modifier: Modifier = Modifier) {
     var rotation by remember { mutableFloatStateOf(0f) }
     val total = slices.sumOf { it.value }
-    Box(modifier = modifier.fillMaxWidth().aspectRatio(1f)) {
+    val nameColor = MaterialTheme.colorScheme.onSurface.toArgb()
+    val shareColor = MaterialTheme.colorScheme.onSurfaceVariant.toArgb()
+    Box(modifier = modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(1f)
+                .height(200.dp)
                 .pointerInput(Unit) {
                     detectDragGestures { change, _ ->
                         val cx = size.width / 2f
@@ -58,16 +68,19 @@ fun RotatingPie(slices: List<PieSlice>, base: Long, modifier: Modifier = Modifie
                     }
                 },
         ) {
-            val radius = size.minDimension * 0.30f
+            val radius = size.minDimension * 0.24f
             val center = Offset(size.width / 2f, size.height / 2f)
             if (total <= 0L || base <= 0L) {
                 drawCircle(color = Color(0xFFE3E7EE), radius = radius, center = center)
                 return@Canvas
             }
-            val labelPaint = Paint().apply {
-                isAntiAlias = true
-                textSize = 11.sp.toPx()
-            }
+            val nameSize = 12.sp.toPx()
+            val shareSize = 11.sp.toPx()
+            val gap = 10.dp.toPx()
+            val namePaint = Paint().apply { isAntiAlias = true; textSize = nameSize; isFakeBoldText = true }
+            val sharePaint = Paint().apply { isAntiAlias = true; textSize = shareSize }
+            val labels = mutableListOf<() -> Unit>()
+
             rotate(degrees = rotation, pivot = center) {
                 var start = -90f
                 slices.forEach { slice ->
@@ -83,26 +96,29 @@ fun RotatingPie(slices: List<PieSlice>, base: Long, modifier: Modifier = Modifie
                     )
                     val share = slice.value.toDouble() / base * 100.0
                     if (share >= 2.0) {
-                        val mid = Math.toRadians((start + sweep / 2f).toDouble())
-                        val labelRadius = radius + 14.dp.toPx()
+                        // Work out where the label goes at the slice's current angle, so it can be drawn upright.
+                        val angleDeg = start + sweep / 2f + rotation
+                        val mid = Math.toRadians(angleDeg.toDouble())
+                        val labelRadius = radius + gap
                         val x = center.x + labelRadius * cos(mid).toFloat()
                         val y = center.y + labelRadius * sin(mid).toFloat()
-                        labelPaint.textAlign = if (cos(mid) >= 0) Paint.Align.LEFT else Paint.Align.RIGHT
-                        labelPaint.isFakeBoldText = true
-                        labelPaint.color = android.graphics.Color.rgb(29, 35, 48)
-                        drawContext.canvas.nativeCanvas.drawText(slice.label, x, y, labelPaint)
-                        labelPaint.isFakeBoldText = false
-                        labelPaint.color = android.graphics.Color.rgb(107, 116, 133)
-                        drawContext.canvas.nativeCanvas.drawText(
-                            "${"%.0f".format(share)}%",
-                            x,
-                            y + labelPaint.textSize + 2.dp.toPx(),
-                            labelPaint,
-                        )
+                        val rightSide = cos(mid) >= 0
+                        val text = shortLabel(slice.label)
+                        val percent = "%.0f%%".format(share)
+                        labels += {
+                            namePaint.textAlign = if (rightSide) Paint.Align.LEFT else Paint.Align.RIGHT
+                            sharePaint.textAlign = namePaint.textAlign
+                            namePaint.color = nameColor
+                            sharePaint.color = shareColor
+                            drawContext.canvas.nativeCanvas.drawText(text, x, y, namePaint)
+                            drawContext.canvas.nativeCanvas.drawText(percent, x, y + nameSize + 2.dp.toPx(), sharePaint)
+                        }
                     }
                     start += sweep
                 }
             }
+            // Labels are drawn outside the rotation so they stay upright and readable.
+            labels.forEach { it() }
         }
     }
 }

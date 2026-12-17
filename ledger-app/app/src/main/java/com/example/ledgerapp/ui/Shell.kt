@@ -27,7 +27,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.ledgerapp.assets.AssetType
 import com.example.ledgerapp.data.AccountWithBalance
+import com.example.ledgerapp.data.AccountType
 import com.example.ledgerapp.data.AssetEntity
+import com.example.ledgerapp.data.AssetPledgeInfo
+import com.example.ledgerapp.data.PledgeRepaymentEntity
+import com.example.ledgerapp.assets.AssetPledgeDraft
+import com.example.ledgerapp.assets.PledgeRepaymentDraft
 import com.example.ledgerapp.data.ChitEntity
 import com.example.ledgerapp.data.BusinessTransferEntity
 import com.example.ledgerapp.data.BusinessValuationEntity
@@ -71,6 +76,9 @@ import java.time.LocalDate
 sealed class Route {
     data object Tabs : Route()
     data class Breakdown(val kind: String) : Route()
+    data object NetWorthSummary : Route()
+    data object AssetSummary : Route()
+    data object YearlySummary : Route()
     data class CategoryEntries(val kind: String, val category: String) : Route()
     data class Pick(val kind: String) : Route()
     data class Form(val kind: String, val category: String) : Route()
@@ -130,11 +138,10 @@ enum class AppTab(val label: String, val glyph: String) {
     HOME("Home", "⌂"),
     ACCOUNTS("Accounts", "▤"),
     ADD("Add", "+"),
-    REPORTS("Reports", "≡"),
-    MORE("More", "⋯"),
+    WEALTH("Wealth", "◈"),
+    MORE("Wealth", "◈"),
 }
 
-val COMING_REPORTS = listOf("Net worth history", "Asset summary", "Yearly summary")
 val COMING_MORE = emptyList<String>()
 
 @Composable
@@ -174,7 +181,8 @@ fun AppShell(
     onWriteOffLoan: (String, Map<String, String>) -> Unit,
     accountsContent: @Composable () -> Unit,
     assets: List<AssetEntity>,
-    onSaveAsset: (AssetType, String, Map<String, String>) -> Unit,
+    onSaveAsset: (AssetType, String, Map<String, String>, String?) -> Unit,
+    onLinkAssetPurchase: (AssetEntity, String) -> Unit,
     inventory: List<InventoryEntity>,
     pledges: List<PledgeEntity>,
     pledgePayments: List<PledgePaymentEntity>,
@@ -182,14 +190,14 @@ fun AppShell(
     loans: List<LoanEntity>,
     onSaveBorrower: (Map<String, String>) -> Unit,
     onSaveLoan: (String, Map<String, String>) -> Unit,
-    onRepay: (String, String) -> Unit,
+    onRepay: (String, String, String) -> Unit,
     onArchive: (String, String) -> Unit,
     onReopen: (String) -> Unit,
     chits: List<ChitEntity>,
     onSaveChit: (Map<String, String>) -> Unit,
     pfAccounts: List<PfEntity>,
     onSavePf: (Map<String, String>) -> Unit,
-    onAdjustPf: (String, String, Boolean) -> Unit,
+    onAdjustPf: (String, String, Boolean, String?) -> Unit,
     trades: List<TradeEntity>,
     prices: List<SymbolPriceEntity>,
     onSaveTrade: (Map<String, String>) -> Unit,
@@ -223,14 +231,21 @@ fun AppShell(
     onSetTheme: (ThemeMode) -> Unit,
     onMarkChitPaid: (String) -> Unit,
     onRecordPrize: (String, Map<String, String>) -> Unit,
-    onSaveInventory: (InventoryKind, String, Map<String, String>) -> Unit,
+    onSaveInventory: (InventoryKind, String, Map<String, String>, String?) -> Unit,
+    onLinkInventoryPurchase: (InventoryEntity, String) -> Unit,
     onSavePledge: (String, Map<String, String>) -> Unit,
     entryAttachments: List<EntryAttachmentEntity>,
     chitInstalments: List<ChitInstalmentEntity>,
     chitStages: List<ChitStageEntity>,
     onEditChit: (String, Map<String, String>) -> Unit,
-    onSetChitInstalment: (String, Int, Long?) -> Unit,
+    onSetChitInstalment: (String, Int, Long?, String?) -> Unit,
     onSetChitStage: (String, Int, StageSave) -> Unit,
+    onDeleteEntry: (EntryRow) -> Unit,
+    onRevalueAsset: (AssetEntity, LocalDate, Long) -> Unit,
+    assetPledges: List<AssetPledgeInfo>,
+    pledgeRepayments: List<PledgeRepaymentEntity>,
+    onPledgeAsset: (AssetEntity, AssetPledgeDraft) -> Unit,
+    onRepayPledge: (AssetPledgeInfo, PledgeRepaymentDraft) -> Unit,
     /** Saves a new entry (editingId null) or replaces the entry with that id. */
     onSaveCategoryEntry: (editingId: String?, kind: String, save: EntrySave) -> Unit,
 ) {
@@ -296,16 +311,14 @@ fun AppShell(
                         dueCount = dueItems(recurring, LocalDate.now()).size,
                         onReviewDue = { route = Route.Recurring },
                         onOpenEntry = { entry -> route = Route.EditEntry(entry, Route.Tabs) },
+                        onDeleteEntry = onDeleteEntry,
                         chitLine = chitHomeLine,
                         onOpenChits = { route = Route.Chits },
                     )
                     AppTab.ACCOUNTS -> accountsContent()
                     AppTab.ADD -> AddPickScreen(onPick = { kind -> route = Route.Pick(kind) })
-                    AppTab.REPORTS -> ReportsScreen(
-                        onBreakdown = { kind -> route = Route.Breakdown(kind) },
-                        onComing = { title, body -> route = Route.Coming(title, body) },
-                    )
-                    AppTab.MORE -> MoreScreen(
+                    AppTab.WEALTH -> WealthScreen(
+                        report = report,
                         onAssets = { route = Route.Assets },
                         onInventory = { route = Route.Inventory },
                         onPledges = { route = Route.Pledges },
@@ -314,6 +327,13 @@ fun AppShell(
                         onPf = { route = Route.Pf },
                         onTrading = { route = Route.Trading },
                         onBusiness = { route = Route.Business },
+                        onInstallments = { route = Route.Installments },
+                    )
+                    AppTab.MORE -> MoreScreen(
+                        onBreakdown = { kind -> route = Route.Breakdown(kind) },
+                        onNetWorthSummary = { route = Route.NetWorthSummary },
+                        onAssetSummary = { route = Route.AssetSummary },
+                        onYearlySummary = { route = Route.YearlySummary },
                         onRecurring = { route = Route.Recurring },
                         onBudgets = { route = Route.Budgets },
                         onObligations = { route = Route.Obligations },
@@ -323,7 +343,6 @@ fun AppShell(
                         onCategories = { route = Route.Categories },
                         onNetWorth = { route = Route.FullNetWorth },
                         onRoundup = { route = Route.Roundup },
-                        onInstallments = { route = Route.Installments },
                         onComing = { title, body -> route = Route.Coming(title, body) },
                     )
                 }
@@ -341,6 +360,7 @@ fun AppShell(
                     period = period,
                     onBack = { route = Route.Breakdown(current.kind) },
                     onOpenEntry = { entry -> route = Route.EditEntry(entry, current) },
+                    onDeleteEntry = onDeleteEntry,
                 )
                 is Route.Pick -> CategoryPickScreen(
                     kind = current.kind,
@@ -374,6 +394,9 @@ fun AppShell(
                         route = current.back
                     },
                 )
+                Route.NetWorthSummary -> NetWorthSummaryScreen(report = report, onBack = { route = Route.Tabs })
+                Route.AssetSummary -> AssetSummaryScreen(report = report, onBack = { route = Route.Tabs })
+                Route.YearlySummary -> YearlySummaryScreen(entries = entries, onBack = { route = Route.Tabs })
                 Route.Assets -> AssetsScreen(
                     assets = assets,
                     onOpen = { id -> route = Route.AssetDetail(id) },
@@ -386,9 +409,10 @@ fun AppShell(
                 )
                 is Route.AssetNew -> AssetFormScreen(
                     type = current.type,
+                    accounts = accounts,
                     onBack = { route = Route.AssetPick },
-                    onSave = { name, values ->
-                        onSaveAsset(current.type, name, values)
+                    onSave = { name, values, paidFromId ->
+                        onSaveAsset(current.type, name, values, paidFromId)
                         route = Route.Assets
                     },
                 )
@@ -397,7 +421,17 @@ fun AppShell(
                     if (asset == null) {
                         ComingScreen("Asset", "This asset is no longer available.", onBack = { route = Route.Assets })
                     } else {
-                        AssetDetailScreen(asset = asset, onBack = { route = Route.Assets })
+                        AssetDetailScreen(
+                        asset = asset,
+                        onBack = { route = Route.Assets },
+                        onRevalue = { value, date -> onRevalueAsset(asset, date, value) },
+                        pledge = assetPledges.firstOrNull { it.id == asset.pledgedLoanId },
+                        repayments = pledgeRepayments.filter { r -> assetPledges.any { it.assetId == asset.id && it.id == r.pledgeId } },
+                        accounts = accounts,
+                        onPledge = { draft -> onPledgeAsset(asset, draft) },
+                        onLinkPaidFrom = { accountId -> onLinkAssetPurchase(asset, accountId) },
+                        onRepay = { draft -> assetPledges.firstOrNull { it.id == asset.pledgedLoanId }?.let { onRepayPledge(it, draft) } },
+                    )
                     }
                 }
                 Route.Inventory -> InventoryScreen(
@@ -410,9 +444,10 @@ fun AppShell(
                 )
                 is Route.InvNew -> InventoryFormScreen(
                     kind = current.kind,
+                    accounts = accounts,
                     onBack = { route = Route.Inventory },
-                    onSave = { name, values ->
-                        onSaveInventory(current.kind, name, values)
+                    onSave = { name, values, paidFromId ->
+                        onSaveInventory(current.kind, name, values, paidFromId)
                         route = Route.Inventory
                     },
                 )
@@ -421,7 +456,14 @@ fun AppShell(
                     if (item == null) {
                         ComingScreen("Item", "This item is no longer available.", onBack = { route = Route.Inventory })
                     } else {
-                        InventoryDetailScreen(item = item, pledges = pledges, pledgePayments = pledgePayments, onBack = { route = Route.Inventory })
+                        InventoryDetailScreen(
+                            item = item,
+                            pledges = pledges,
+                            pledgePayments = pledgePayments,
+                            accounts = accounts,
+                            onLinkPaidFrom = { accountId -> onLinkInventoryPurchase(item, accountId) },
+                            onBack = { route = Route.Inventory },
+                        )
                     }
                 }
                 Route.Pledges -> PledgesScreen(
@@ -447,6 +489,7 @@ fun AppShell(
                     onBack = { route = Route.Tabs },
                 )
                 Route.BorrowerNew -> BorrowerFormScreen(
+                    accounts = accounts,
                     onBack = { route = Route.Borrowers },
                     onSave = { values ->
                         onSaveBorrower(values)
@@ -462,6 +505,7 @@ fun AppShell(
                             row = row,
                             loans = loans.filter { it.borrowerId == row.id }.sortedByDescending { it.createdAt },
                             onRepay = onRepay,
+                            accounts = accounts,
                             onWriteOff = { loanId -> route = Route.LoanWriteOff(loanId, current.id) },
                             onGiveAgain = { route = Route.BorrowerLoanNew(row.id) },
                             onArchive = { route = Route.BorrowerArchive(row.id) },
@@ -474,6 +518,7 @@ fun AppShell(
                     val name = borrowers.firstOrNull { it.id == current.id }?.name.orEmpty()
                     LoanFormScreen(
                         name = name,
+                        accounts = accounts,
                         onBack = { route = Route.BorrowerDetail(current.id) },
                         onSave = { values ->
                             onSaveLoan(current.id, values)
@@ -535,7 +580,8 @@ fun AppShell(
                             onMarkPaid = { onMarkChitPaid(chit.id) },
                             onRecordPrize = { route = Route.ChitPrize(chit.id) },
                             onEdit = { route = Route.ChitEdit(chit.id) },
-                            onSetInstalment = { n, minor -> onSetChitInstalment(chit.id, n, minor) },
+                            onSetInstalment = { n, minor, accountId -> onSetChitInstalment(chit.id, n, minor, accountId) },
+                            accounts = accounts,
                             onBack = { route = Route.Chits },
                         )
                     }
@@ -547,6 +593,7 @@ fun AppShell(
                     } else {
                         PrizeFormScreen(
                             chit = chit,
+                            accounts = accounts,
                             onBack = { route = Route.ChitDetail(chit.id) },
                             onSave = { values ->
                                 onRecordPrize(chit.id, values)
@@ -557,6 +604,7 @@ fun AppShell(
                 }
                 Route.Pf -> PfScreen(
                     accounts = pfAccounts,
+                    cashAccounts = accounts,
                     onAdd = { route = Route.PfNew },
                     onAdjust = onAdjustPf,
                     onBack = { route = Route.Tabs },
@@ -571,6 +619,7 @@ fun AppShell(
                 Route.Trading -> TradingScreen(
                     holdings = holdingsOf(trades, prices.associate { it.symbol to it.priceMinor }),
                     trades = trades,
+                    dematAccounts = accounts.filter { it.account.type == AccountType.DEMAT_CASH.name },
                     onSetPrice = onSetPrice,
                     onRecordTrade = { route = Route.TradeNew },
                     onBack = { route = Route.Tabs },
@@ -677,6 +726,7 @@ fun AppShell(
                 )
                 Route.RecurringNew -> RecurringFormScreen(
                     accounts = accounts,
+                    subCategories = subCategories,
                     onBack = { route = Route.Recurring },
                     onSave = { draft ->
                         onSaveRecurring(draft)
@@ -781,30 +831,8 @@ fun AppShell(
 }
 
 @Composable
-fun ReportsScreen(
-    onBreakdown: (String) -> Unit,
-    onComing: (String, String) -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text("Reports", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-        ActionTile("Money in breakdown", "Income by category and period") { onBreakdown("INCOME") }
-        ActionTile("Money out breakdown", "Spending by category and period") { onBreakdown("EXPENSE") }
-        LinkList(
-            COMING_REPORTS.map { title ->
-                title to { onComing(title, "This report is not in this build yet.") }
-            },
-        )
-    }
-}
-
-@Composable
-fun MoreScreen(
+fun WealthScreen(
+    report: NetWorthReport?,
     onAssets: () -> Unit,
     onInventory: () -> Unit,
     onPledges: () -> Unit,
@@ -813,6 +841,47 @@ fun MoreScreen(
     onPf: () -> Unit,
     onTrading: () -> Unit,
     onBusiness: () -> Unit,
+    onInstallments: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("Wealth", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+        AppCard {
+            Text("Net worth", fontWeight = FontWeight.SemiBold)
+            Text(
+                report?.let { formatInr(it.netWorthMinor) } ?: "–",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            MutedText("Every instrument you hold, lend, borrow or owe.")
+        }
+        LinkList(
+            listOf(
+                "Chit funds" to onChits,
+                "Assets" to onAssets,
+                "Inventory and real estate" to onInventory,
+                "PF (EPF, PPF, VPF)" to onPf,
+                "Portfolio (equity and demat)" to onTrading,
+                "Business transfers" to onBusiness,
+                "Pledges" to onPledges,
+                "Borrowers and loans" to onBorrowers,
+                "EMI plans" to onInstallments,
+            ),
+        )
+    }
+}
+
+@Composable
+fun MoreScreen(
+    onBreakdown: (String) -> Unit,
+    onNetWorthSummary: () -> Unit,
+    onAssetSummary: () -> Unit,
+    onYearlySummary: () -> Unit,
     onRecurring: () -> Unit,
     onBudgets: () -> Unit,
     onObligations: () -> Unit,
@@ -822,7 +891,6 @@ fun MoreScreen(
     onCategories: () -> Unit,
     onNetWorth: () -> Unit,
     onRoundup: () -> Unit,
-    onInstallments: () -> Unit,
     onComing: (String, String) -> Unit,
 ) {
     Column(
@@ -833,7 +901,30 @@ fun MoreScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("More", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-        LinkList(listOf("Assets" to onAssets, "Inventory and real estate" to onInventory, "Pledges" to onPledges, "Borrowers and loans" to onBorrowers, "Chit funds" to onChits, "PF (EPF, PPF, VPF)" to onPf, "Trading" to onTrading, "Business transfers" to onBusiness, "Recurring entries" to onRecurring, "Budgets" to onBudgets, "Obligations (due dates)" to onObligations, "Reminders" to onReminders, "Backup and restore" to onBackup, "Settings" to onSettings, "Categories" to onCategories, "Full net worth report" to onNetWorth, "Roundup report" to onRoundup, "Installments (EMI plans)" to onInstallments))
+        Text("Reports", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        LinkList(
+            listOf(
+                "Net worth summary" to onNetWorthSummary,
+                "Asset summary" to onAssetSummary,
+                "Yearly summary" to onYearlySummary,
+                "Money in breakdown" to { onBreakdown("INCOME") },
+                "Money out breakdown" to { onBreakdown("EXPENSE") },
+                "Full net worth report" to onNetWorth,
+                "Roundup report" to onRoundup,
+            ),
+        )
+        Text("Other", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        LinkList(
+            listOf(
+                "Recurring entries" to onRecurring,
+                "Budgets" to onBudgets,
+                "Obligations (due dates)" to onObligations,
+                "Reminders" to onReminders,
+                "Backup and restore" to onBackup,
+                "Settings" to onSettings,
+                "Categories" to onCategories,
+            ),
+        )
         LinkList(
             COMING_MORE.map { title ->
                 title to { onComing(title, "This section is not in this build yet.") }

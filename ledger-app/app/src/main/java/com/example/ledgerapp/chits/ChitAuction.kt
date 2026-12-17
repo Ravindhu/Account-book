@@ -4,7 +4,6 @@ import com.example.ledger.core.calc.AuctionTerms
 import com.example.ledger.core.calc.PaymentModel
 import com.example.ledger.core.calc.StageInput
 import com.example.ledger.core.calc.StageRow
-import com.example.ledger.core.calc.autoMonthsForBid
 import com.example.ledger.core.calc.computeAuction
 import com.example.ledgerapp.data.ChitEntity
 import com.example.ledgerapp.data.ChitStageEntity
@@ -22,6 +21,7 @@ fun auctionTermsOf(c: ChitEntity): AuctionTerms = AuctionTerms(
     model = c.paymentModel ?: PaymentModel.PERIOD,
     lendRatePct = c.lendRatePct,
     lendReinvestPct = c.lendReinvestPct,
+    tickSizeMinor = c.tickSizeMinor,
 )
 
 /** Month of the first auction, from the first instalment date. Null when no date is set. */
@@ -36,8 +36,9 @@ fun stageInputsOf(c: ChitEntity, stages: List<ChitStageEntity>): List<StageInput
         StageInput(
             discountMinor = row?.discountMinor,
             monthsForBid = row?.monthsForBid,
-            instalmentOverrideMinor = row?.instalmentOverrideMinor,
-            locked = row?.locked ?: false,
+            gapMonths = row?.gapMonths,
+            monthlyPaidMinor = row?.instalmentOverrideMinor,
+            lendMonths = row?.lendMonths,
         )
     }
 }

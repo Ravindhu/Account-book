@@ -19,6 +19,7 @@ data class RecurringDraft(
     val frequency: Frequency,
     val startDate: LocalDate,
     val endDate: LocalDate?,
+    val notes: String = "",
 )
 
 /** A due date that has not been confirmed yet. */

@@ -1,5 +1,8 @@
 package com.example.ledgerapp.ui
 
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.material3.FilterChip
+import com.example.ledgerapp.data.SubCategoryEntity
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -108,6 +111,7 @@ fun RecurringScreen(
 @Composable
 fun RecurringFormScreen(
     accounts: List<AccountWithBalance>,
+    subCategories: List<SubCategoryEntity>,
     onBack: () -> Unit,
     onSave: (RecurringDraft) -> Unit,
 ) {
@@ -116,6 +120,8 @@ fun RecurringFormScreen(
     var name by remember { mutableStateOf("") }
     var amountText by remember { mutableStateOf("") }
     var categoryIndex by remember { mutableIntStateOf(0) }
+    var subCategory by remember { mutableStateOf("") }
+    var notes by remember { mutableStateOf("") }
     var accountIndex by remember { mutableIntStateOf(0) }
     var frequencyIndex by remember { mutableIntStateOf(0) }
     var startDate by remember { mutableStateOf(today) }
@@ -172,13 +178,39 @@ fun RecurringFormScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { categoryIndex = i },
+                        .clickable { categoryIndex = i; subCategory = "" },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    RadioButton(selected = i == categoryIndex, onClick = { categoryIndex = i })
+                    RadioButton(selected = i == categoryIndex, onClick = { categoryIndex = i; subCategory = "" })
                     Text(category)
                 }
             }
+            val subs = subCategories.filter { it.parent == categories.getOrNull(categoryIndex) }.map { it.name }
+            if (subs.isNotEmpty()) {
+                Text("Sub-category", fontWeight = FontWeight.SemiBold)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilterChip(selected = subCategory.isEmpty(), onClick = { subCategory = "" }, label = { Text("None") })
+                    subs.forEach { option ->
+                        FilterChip(
+                            selected = subCategory == option,
+                            onClick = { subCategory = if (subCategory == option) "" else option },
+                            label = { Text(option) },
+                        )
+                    }
+                }
+            }
+        }
+        AppCard {
+            OutlinedTextField(
+                value = notes,
+                onValueChange = { notes = it },
+                label = { Text("Notes (optional)") },
+                minLines = 3,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
         AppCard {
             Text("Account", fontWeight = FontWeight.SemiBold)
@@ -244,12 +276,15 @@ fun RecurringFormScreen(
                         RecurringDraft(
                             kind = kind,
                             name = name,
-                            category = categories[categoryIndex],
+                            category = categories[categoryIndex].let {
+                                if (subCategory.isBlank()) it else it + SUB_CATEGORY_SEPARATOR + subCategory
+                            },
                             accountId = account.account.id,
                             amountText = amountText,
                             frequency = frequencies[frequencyIndex],
                             startDate = startDate,
                             endDate = if (hasEnd) endDate else null,
+                            notes = notes.trim(),
                         ),
                     )
                 }

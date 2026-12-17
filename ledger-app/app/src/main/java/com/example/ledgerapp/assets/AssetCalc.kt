@@ -144,7 +144,25 @@ private fun monthsBetween(a: LocalDate, b: LocalDate): Int =
     ((b.year - a.year) * 12 + (b.monthValue - a.monthValue)).coerceAtLeast(0)
 
 /** Works out the value of one asset as of [asOf], using the same rules as the prototype. */
+/** Saved field holding an asset's latest revalued market value, in paise. Set by a revaluation. */
+const val REVALUED_KEY = "revaluedMinor"
+
+/** Saved field holding the date of that revaluation (yyyy-mm-dd). */
+const val REVALUED_ON_KEY = "revaluedOn"
+
 fun calcAsset(type: AssetType, v: Map<String, String>, asOf: LocalDate = LocalDate.now()): AssetWorkings {
+    val revalued = v[REVALUED_KEY]?.toLongOrNull()
+    if (revalued != null) {
+        val on = v[REVALUED_ON_KEY]
+        val label = if (on.isNullOrBlank()) "Revalued value" else "Revalued on $on"
+        return AssetWorkings(
+            value = revalued,
+            deduction = 0L,
+            deductionLabel = "",
+            rows = listOf(WorkRow(label, revalued, total = true)),
+            returns = assetReturn(type, v, revalued, asOf),
+        )
+    }
     val base = calcAssetRows(type, v, asOf)
     return base.copy(returns = assetReturn(type, v, base.value, asOf))
 }

@@ -39,7 +39,7 @@ fun InstallmentsScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        ScreenHeader("Instalment plans (EMI)", onBack)
+        ScreenHeader("EMI plans", onBack)
         AppCard {
             MutedText("Still to pay across all plans")
             Text(
@@ -49,7 +49,7 @@ fun InstallmentsScreen(
             )
         }
         if (rows.isEmpty()) {
-            AppCard { MutedText("No instalment plans yet. Add an EMI or a purchase paid in instalments.") }
+            AppCard { MutedText("No EMI plans yet. Add an EMI or a purchase paid in instalments.") }
         }
         rows.forEach { row ->
             val plan = plans.first { it.id == row.id }
@@ -66,20 +66,20 @@ fun InstallmentsScreen(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 if (row.completed) {
-                    MutedText("All instalments paid.")
+                    MutedText("All EMIs paid.")
                 } else {
                     MutedText("Next due ${row.nextDue}. ${formatInr(row.remainingMinor)} left to pay.")
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (!row.completed) {
-                        Button(onClick = { onPay(plan) }, modifier = Modifier.weight(1f)) { Text("Pay next instalment") }
+                        Button(onClick = { onPay(plan) }, modifier = Modifier.weight(1f)) { Text("Pay next EMI") }
                     }
                     OutlinedButton(onClick = { onDelete(row.id) }, modifier = Modifier.weight(1f)) { Text("Delete plan") }
                 }
-                MutedText("Deleting a plan keeps the instalments already posted in your entries.")
+                MutedText("Deleting a plan keeps the EMIs already posted in your entries.")
             }
         }
-        Button(onClick = onAdd, modifier = Modifier.fillMaxWidth()) { Text("+ New instalment plan") }
+        Button(onClick = onAdd, modifier = Modifier.fillMaxWidth()) { Text("+ New EMI plan") }
     }
 }
 
@@ -94,12 +94,12 @@ fun InstallmentFormScreen(
         AssetField("name", FormField(FieldKind.TEXT, "What was bought", "e.g. Phone on EMI")),
         AssetField("category", FormField(FieldKind.CHOICE, "Category", options = categoryNames)),
         AssetField("account", FormField(FieldKind.CHOICE, "Pay from (INR account)", options = accountNames)),
-        AssetField("amount", FormField(FieldKind.AMOUNT, "Amount per instalment (₹)")),
-        AssetField("count", FormField(FieldKind.TEXT, "Number of instalments", "e.g. 12")),
-        AssetField("start", FormField(FieldKind.DATE, "First instalment date")),
+        AssetField("amount", FormField(FieldKind.AMOUNT, "Amount per EMI (₹)")),
+        AssetField("count", FormField(FieldKind.TEXT, "Number of EMIs", "e.g. 12")),
+        AssetField("start", FormField(FieldKind.DATE, "First EMI date")),
     )
     SimpleForm(
-        title = "New instalment plan",
+        title = "New EMI plan",
         fields = fields,
         onBack = onBack,
         validate = { v ->
@@ -107,8 +107,8 @@ fun InstallmentFormScreen(
                 v["name"].orEmpty().isBlank() -> "Enter what was bought."
                 v["category"].isNullOrBlank() -> "Choose a category."
                 v["account"].isNullOrBlank() -> "Choose the account."
-                parseRupees(v["amount"]) <= 0L -> "Enter the amount per instalment."
-                (v["count"]?.trim()?.toIntOrNull() ?: 0) < 1 -> "Enter the number of instalments."
+                parseRupees(v["amount"]) <= 0L -> "Enter the amount per EMI."
+                (v["count"]?.trim()?.toIntOrNull() ?: 0) < 1 -> "Enter the number of EMIs."
                 else -> null
             }
         },

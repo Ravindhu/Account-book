@@ -1,5 +1,9 @@
 package com.example.ledgerapp.ui
 
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -83,6 +87,7 @@ fun CategoryEntriesScreen(
     period: PeriodState,
     onBack: () -> Unit,
     onOpenEntry: (EntryRow) -> Unit = {},
+    onDeleteEntry: (EntryRow) -> Unit = {},
 ) {
     val rows = entriesInRange(entries, period.range()).filter {
         it.kind == kind && categoryName(it.categoryRef.orEmpty(), kind) == category
@@ -104,7 +109,17 @@ fun CategoryEntriesScreen(
         }
         AppCard {
             if (rows.isEmpty()) MutedText("No entries for this category in this period.")
-            rows.forEach { row -> EntryLine(row) { onOpenEntry(row) } }
+            var actionEntry by remember { mutableStateOf<EntryRow?>(null) }
+            rows.forEach { row -> EntryLine(row, onClick = { onOpenEntry(row) }, onLongClick = { actionEntry = row }) }
+            actionEntry?.let { entry ->
+                ItemActionsDialog(
+                    title = entry.description.substringBefore(" · "),
+                    deleteMessage = "This entry will be removed from your books. This cannot be undone.",
+                    onEdit = { actionEntry = null; onOpenEntry(entry) },
+                    onDelete = { actionEntry = null; onDeleteEntry(entry) },
+                    onDismiss = { actionEntry = null },
+                )
+            }
         }
     }
 }

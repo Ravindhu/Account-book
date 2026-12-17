@@ -70,7 +70,7 @@ fun NetWorthReportScreen(report: NetWorthReport?, onBack: () -> Unit) {
             AppCard {
                 Text("Liquidity", fontWeight = FontWeight.SemiBold)
                 report.liquidityParts.forEach { part ->
-                    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                         Text(part.label, modifier = Modifier.weight(1f))
                         Text(formatInr(part.valueMinor))
                     }
@@ -80,31 +80,29 @@ fun NetWorthReportScreen(report: NetWorthReport?, onBack: () -> Unit) {
                     Text("Liquidity total", fontWeight = FontWeight.SemiBold)
                     Text(formatInr(report.liquidityMinor), fontWeight = FontWeight.SemiBold)
                 }
-                MutedText("Liquidity is not changed by the switches on each screen.")
+                MutedText("Not changed by the switches on each screen.")
             }
-            Text("Trend, last 12 months", fontWeight = FontWeight.SemiBold)
-            AppCard {
-                MonthlyBars(report.months)
-            }
-            AppCard {
-                NetWorthTrend(report.months)
-                MutedText("Past months use today's asset values. Cash moves with your entries.")
-            }
-            Text("Modules", fontWeight = FontWeight.SemiBold)
-            AppCard {
-                report.modules.forEach { m ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(m.label)
-                            MutedText(if (m.included) m.group else "${m.group} · left out of the total")
+            report.modules.groupBy { it.group }.forEach { (group, modules) ->
+                val groupTotal = modules.filter { it.included }.sumOf { it.valueMinor }
+                AppCard {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(group, fontWeight = FontWeight.SemiBold)
+                        Text(formatInr(groupTotal), fontWeight = FontWeight.SemiBold)
+                    }
+                    modules.forEach { m ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(m.label)
+                                if (!m.included) MutedText("Left out of the total")
+                            }
+                            Text(
+                                formatInr(m.valueMinor),
+                                color = if (m.valueMinor < 0L) ExpenseRed else MaterialTheme.colorScheme.onSurface,
+                            )
                         }
-                        Text(
-                            formatInr(m.valueMinor),
-                            color = if (m.valueMinor < 0L) ExpenseRed else MaterialTheme.colorScheme.onSurface,
-                        )
                     }
                 }
             }

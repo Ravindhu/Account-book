@@ -63,7 +63,6 @@ fun BusinessListScreen(
             Text(formatInr(total), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
             MutedText("Each business is at cost until a valuation is entered.")
         }
-        NetWorthToggle(NetWorthModules.BUSINESS, "Businesses in net worth")
         if (businesses.isEmpty()) AppCard { MutedText("No businesses yet. Add one to start recording transfers.") }
         businesses.forEach { business ->
             val summary = summaries[business.id]

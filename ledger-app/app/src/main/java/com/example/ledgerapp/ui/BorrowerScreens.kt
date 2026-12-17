@@ -34,6 +34,8 @@ import com.example.ledgerapp.assets.parseRupees
 import com.example.ledgerapp.borrowers.BorrowerRow
 import com.example.ledgerapp.borrowers.Direction
 import com.example.ledgerapp.data.LoanEntity
+import com.example.ledgerapp.data.AccountWithBalance
+import com.example.ledgerapp.data.AccountType
 
 private val BORROWER_FIELDS = listOf(
     AssetField("name", FormField(FieldKind.TEXT, "Name", "e.g. Ravi (friend)")),
@@ -65,7 +67,6 @@ fun BorrowersScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         ScreenHeader("Borrowers and loans", onBack)
-        NetWorthToggle(NetWorthModules.BORROWERS, "Lent and borrowed money in net worth")
         AppCard {
             Row(horizontalArrangement = Arrangement.SpaceBetween) {
                 Column {
@@ -118,6 +119,8 @@ fun SimpleForm(
     onSave: (Map<String, String>) -> Unit,
     /** Values the form starts with, used when editing an existing record. */
     initial: Map<String, String> = emptyMap(),
+    /** When given, the form asks which account the money moves through and stores it as values["accountId"]. */
+    accounts: List<AccountWithBalance> = emptyList(),
 ) {
     val values = remember(title, initial) { mutableStateMapOf<String, String>().apply { putAll(initial) } }
     var error by remember { mutableStateOf<String?>(null) }
@@ -139,6 +142,18 @@ fun SimpleForm(
                 Spacer(Modifier.height(10.dp))
             }
         }
+        if (accounts.isNotEmpty()) {
+            AppCard {
+                MutedText("Account the money moves through:")
+                AccountChoice(
+                    accounts.filter { it.account.type != AccountType.SECURITY_DEPOSIT.name && it.account.type != AccountType.DEMAT_CASH.name },
+                    values["accountId"].orEmpty(),
+                ) {
+                    values["accountId"] = it
+                    error = null
+                }
+            }
+        }
         error?.let { Text(it, color = ExpenseRed) }
         Button(
             onClick = {
@@ -155,15 +170,17 @@ fun SimpleForm(
 
 private fun validateLoan(values: Map<String, String>): String? = when {
     parseRupees(values["principal"]) <= 0L -> "Enter the loan amount."
+    values["accountId"].isNullOrBlank() -> "Choose the account the money moves through."
     else -> null
 }
 
 @Composable
-fun BorrowerFormScreen(onBack: () -> Unit, onSave: (Map<String, String>) -> Unit) {
+fun BorrowerFormScreen(accounts: List<AccountWithBalance>, onBack: () -> Unit, onSave: (Map<String, String>) -> Unit) {
     SimpleForm(
         title = "New borrower",
         fields = BORROWER_FIELDS,
         onBack = onBack,
+        accounts = accounts,
         validate = { values ->
             when {
                 values["name"].orEmpty().isBlank() -> "Enter a name."
@@ -175,11 +192,12 @@ fun BorrowerFormScreen(onBack: () -> Unit, onSave: (Map<String, String>) -> Unit
 }
 
 @Composable
-fun LoanFormScreen(name: String, onBack: () -> Unit, onSave: (Map<String, String>) -> Unit) {
+fun LoanFormScreen(name: String, accounts: List<AccountWithBalance>, onBack: () -> Unit, onSave: (Map<String, String>) -> Unit) {
     SimpleForm(
         title = "Give loan again to $name",
         fields = LOAN_FIELDS,
         onBack = onBack,
+        accounts = accounts,
         validate = ::validateLoan,
         onSave = onSave,
     )
@@ -200,7 +218,8 @@ fun ArchiveFormScreen(name: String, onBack: () -> Unit, onSave: (String) -> Unit
 fun BorrowerDetailScreen(
     row: BorrowerRow,
     loans: List<LoanEntity>,
-    onRepay: (loanId: String, amountText: String) -> Unit,
+    accounts: List<AccountWithBalance> = emptyList(),
+    onRepay: (loanId: String, amountText: String, accountId: String) -> Unit,
     onWriteOff: (loanId: String) -> Unit,
     onGiveAgain: () -> Unit,
     onArchive: () -> Unit,
@@ -226,7 +245,7 @@ fun BorrowerDetailScreen(
         }
         Text("Loans", fontWeight = FontWeight.SemiBold)
         loans.forEach { loan ->
-            LoanCard(loan, onRepay, onWriteOff)
+            LoanCard(loan, accounts, onRepay, onWriteOff)
         }
         if (loans.isEmpty()) MutedText("No loans recorded.")
         if (row.archived) {
@@ -243,8 +262,17 @@ fun BorrowerDetailScreen(
 }
 
 @Composable
-private fun LoanCard(loan: LoanEntity, onRepay: (String, String) -> Unit, onWriteOff: (String) -> Unit) {
+private fun LoanCard(
+    loan: LoanEntity,
+    accounts: List<AccountWithBalance>,
+    onRepay: (String, String, String) -> Unit,
+    onWriteOff: (String) -> Unit,
+) {
     var amount by remember(loan.id) { mutableStateOf("") }
+    val liquidAccounts = accounts.filter {
+        it.account.type != AccountType.SECURITY_DEPOSIT.name && it.account.type != AccountType.DEMAT_CASH.name
+    }
+    var accountId by remember(loan.id) { mutableStateOf(liquidAccounts.firstOrNull()?.account?.id ?: "") }
     val open = loan.status == "OPEN"
     AppCard {
         Row(horizontalArrangement = Arrangement.SpaceBetween) {
@@ -271,6 +299,8 @@ private fun LoanCard(loan: LoanEntity, onRepay: (String, String) -> Unit, onWrit
         }
         if (open) {
             Spacer(Modifier.height(8.dp))
+            MutedText("Repayment is received into or paid from:")
+            AccountChoice(liquidAccounts, accountId) { accountId = it }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 OutlinedTextField(
                     value = amount,
@@ -280,7 +310,7 @@ private fun LoanCard(loan: LoanEntity, onRepay: (String, String) -> Unit, onWrit
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.weight(1f),
                 )
-                Button(onClick = { onRepay(loan.id, amount); amount = "" }) { Text("Record") }
+                Button(onClick = { onRepay(loan.id, amount, accountId); amount = "" }) { Text("Record") }
             }
             OutlinedButton(onClick = { onWriteOff(loan.id) }, modifier = Modifier.fillMaxWidth()) { Text("Write off as not recoverable") }
         }

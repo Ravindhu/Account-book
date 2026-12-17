@@ -1,5 +1,19 @@
 package com.example.ledgerapp
 
+import com.example.ledgerapp.data.AssetValuationEntity
+import com.example.ledgerapp.assets.REVALUED_ON_KEY
+import com.example.ledgerapp.assets.REVALUED_KEY
+import com.example.ledgerapp.assets.AssetPledgeDraft
+import com.example.ledgerapp.assets.PledgeRepaymentDraft
+import com.example.ledgerapp.assets.calcAsset
+import org.json.JSONArray
+import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.filled.Settings
+import com.example.ledgerapp.data.AccountTxnRow
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
+import com.example.ledgerapp.ui.ItemActionsDialog
+import androidx.compose.foundation.combinedClickable
 import com.example.ledgerapp.networth.NetWorthModules
 
 import com.example.ledgerapp.assets.decodeAssetFields
@@ -108,6 +122,9 @@ import com.example.ledgerapp.data.EntryRow
 import com.example.ledgerapp.data.EntryAttachmentEntity
 import com.example.ledgerapp.data.EntryPhotos
 import com.example.ledgerapp.data.AssetEntity
+import com.example.ledgerapp.data.AssetPledgeEntity
+import com.example.ledgerapp.data.AssetPledgeInfo
+import com.example.ledgerapp.data.PledgeRepaymentEntity
 import com.example.ledgerapp.data.InventoryEntity
 import com.example.ledgerapp.data.PledgeEntity
 import com.example.ledgerapp.data.PledgePaymentEntity
@@ -150,6 +167,7 @@ import com.example.ledgerapp.borrowers.repaymentOutstanding
 import com.example.ledgerapp.assets.parseRupees
 
 import com.example.ledgerapp.inventory.InventoryKind
+import com.example.ledgerapp.inventory.calcInventory
 import com.example.ledgerapp.assets.encodeAssetFields as encodeFields
 import com.example.ledgerapp.assets.AssetType
 import com.example.ledgerapp.assets.encodeAssetFields
@@ -173,6 +191,8 @@ class MainActivity : FragmentActivity() {
     private val entries = mutableStateListOf<EntryRow>()
     private val entryAttachments = mutableStateListOf<EntryAttachmentEntity>()
     private val assets = mutableStateListOf<AssetEntity>()
+    private val assetPledges = mutableStateListOf<AssetPledgeInfo>()
+    private val pledgeRepayments = mutableStateListOf<PledgeRepaymentEntity>()
     private val inventory = mutableStateListOf<InventoryEntity>()
     private val pledges = mutableStateListOf<PledgeEntity>()
     private val pledgePayments = mutableStateListOf<PledgePaymentEntity>()
@@ -288,6 +308,7 @@ class MainActivity : FragmentActivity() {
                     onWriteOffLoan = ::writeOffLoan,
                     assets = assets,
                     onSaveAsset = ::saveAsset,
+                    onLinkAssetPurchase = ::linkAssetPurchase,
                     inventory = inventory,
                     pledges = pledges,
                     pledgePayments = pledgePayments,
@@ -302,6 +323,12 @@ class MainActivity : FragmentActivity() {
                     chitInstalments = chitInstalments,
                     chitStages = chitStages,
                     onSetChitStage = ::setChitStage,
+                    onDeleteEntry = ::deleteEntry,
+                    onRevalueAsset = ::saveRevaluation,
+                    assetPledges = assetPledges,
+                    pledgeRepayments = pledgeRepayments,
+                    onPledgeAsset = ::pledgeAsset,
+                    onRepayPledge = ::repayPledge,
                     onSaveChit = ::saveChit,
                     onEditChit = ::editChit,
                     onSetChitInstalment = ::setChitInstalment,
@@ -353,10 +380,13 @@ class MainActivity : FragmentActivity() {
                         onCancelRestore = ::cancelRestore,
                     ),
                     onSaveInventory = ::saveInventory,
+                    onLinkInventoryPurchase = ::linkInventoryPurchase,
                     onSavePledge = ::savePledge,
                     onAuthenticate = ::requireUnlock,
                     onSaveAccount = ::saveAccount,
                     onUpdateAccount = ::updateAccount,
+                    onDeleteAccount = ::deleteAccount,
+                    loadAccountTransactions = ::loadAccountTransactions,
                     onPostBalanceAdjustment = ::postBalanceAdjustment,
                     onLockChoice = ::setFingerprintLock,
                     onSaveCategoryEntry = ::saveCategoryEntry,
@@ -580,19 +610,34 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    private fun saveAsset(type: AssetType, name: String, values: Map<String, String>) {
+    /** Adds an asset. When it has a cost and a paying account, the money leaves that account. */
+    private fun saveAsset(type: AssetType, name: String, values: Map<String, String>, paidFromAccountId: String?) {
         lifecycleScope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    database.assetDao().insert(
-                        AssetEntity(
-                            id = UUID.randomUUID().toString(),
-                            type = type.name,
-                            name = name,
-                            fieldsJson = encodeAssetFields(values),
-                            createdAt = System.currentTimeMillis(),
-                        ),
+                    val cost = calcAsset(type, values).value ?: 0L
+                    val linkedAccount = paidFromAccountId?.takeIf { cost > 0L }
+                    val asset = AssetEntity(
+                        id = UUID.randomUUID().toString(),
+                        type = type.name,
+                        name = name,
+                        fieldsJson = encodeAssetFields(values),
+                        createdAt = System.currentTimeMillis(),
+                        paidFromAccountId = linkedAccount,
                     )
+                    if (linkedAccount == null) {
+                        database.assetDao().insert(asset)
+                    } else {
+                        val transactionId = UUID.randomUUID().toString()
+                        database.accountDao().recordAssetPurchase(
+                            asset = asset,
+                            transaction = pledgeTransaction(transactionId, LocalDate.now(), "Bought: $name", "WEALTH_PURCHASE"),
+                            postings = listOf(
+                                pledgePosting(transactionId, "EXTERNAL:ASSET:${asset.id}", "DEBIT", cost),
+                                pledgePosting(transactionId, "ACCOUNT:$linkedAccount", "CREDIT", cost),
+                            ),
+                        )
+                    }
                 }
                 loadAccounts()
             } catch (error: SQLException) {
@@ -602,24 +647,41 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    private fun saveInventory(kind: InventoryKind, name: String, values: Map<String, String>) {
+    /** Adds an item. When it has a cost and a paying account, the money leaves that account. */
+    private fun saveInventory(kind: InventoryKind, name: String, values: Map<String, String>, paidFromAccountId: String?) {
         lifecycleScope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    database.inventoryDao().insert(
-                        InventoryEntity(
-                            id = UUID.randomUUID().toString(),
-                            kind = kind.name,
-                            name = name,
-                            fieldsJson = encodeFields(values),
-                            createdAt = System.currentTimeMillis(),
-                        ),
+                    val item = InventoryEntity(
+                        id = UUID.randomUUID().toString(),
+                        kind = kind.name,
+                        name = name,
+                        fieldsJson = encodeFields(values),
+                        createdAt = System.currentTimeMillis(),
                     )
+                    val cost = calcInventory(item).cost
+                    val linkedAccount = paidFromAccountId?.takeIf { cost > 0L }
+                    if (linkedAccount == null) {
+                        database.inventoryDao().insert(item)
+                    } else {
+                        val transactionId = UUID.randomUUID().toString()
+                        database.accountDao().recordInventoryPurchase(
+                            item = item.copy(paidFromAccountId = linkedAccount),
+                            transaction = pledgeTransaction(transactionId, LocalDate.now(), "Bought: $name", "WEALTH_PURCHASE"),
+                            postings = listOf(
+                                pledgePosting(transactionId, "EXTERNAL:ITEM:${item.id}", "DEBIT", cost),
+                                pledgePosting(transactionId, "ACCOUNT:$linkedAccount", "CREDIT", cost),
+                            ),
+                        )
+                    }
                 }
                 loadAccounts()
             } catch (error: SQLException) {
                 Log.e(TAG, "Could not save inventory item", error)
                 Toast.makeText(this@MainActivity, "The item could not be saved. Check device storage.", Toast.LENGTH_LONG).show()
+            } catch (error: IllegalArgumentException) {
+                Log.e(TAG, "Could not save inventory item", error)
+                Toast.makeText(this@MainActivity, "The item could not be saved.", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -646,43 +708,109 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    /**
+     * The postings for a loan given or taken, or for a repayment on it. Lent money leaves the chosen
+     * account when given and comes back on repayment; borrowed money is the reverse.
+     */
+    private fun lendingPostings(
+        transactionId: String,
+        lent: Boolean,
+        repayment: Boolean,
+        loanId: String,
+        accountId: String,
+        amountMinor: Long,
+    ): List<PostingEntity> {
+        val loanRef = if (lent) "EXTERNAL:LOAN:$loanId" else "EXTERNAL:OWED:$loanId"
+        val accountInflow = lent == repayment
+        return listOf(
+            pledgePosting(transactionId, "ACCOUNT:$accountId", if (accountInflow) "DEBIT" else "CREDIT", amountMinor),
+            pledgePosting(transactionId, loanRef, if (accountInflow) "CREDIT" else "DEBIT", amountMinor),
+        )
+    }
+
+    /** Saves a borrower with their first loan. The money moves through the account chosen on the form. */
     private fun saveBorrower(values: Map<String, String>) {
         lifecycleScope.launch {
             try {
+                val accountId = values["accountId"].orEmpty()
+                if (accountId.isBlank()) {
+                    Toast.makeText(this@MainActivity, "Choose the account the money moves through.", Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
                 val borrowerId = UUID.randomUUID().toString()
                 val direction = if (values["direction"] == "Borrowed") "BORROWED" else "LENT"
+                val name = values["name"].orEmpty().trim()
+                val loan = loanFrom(borrowerId, values)
                 withContext(Dispatchers.IO) {
-                    database.borrowerDao().insert(
-                        BorrowerEntity(
+                    val transactionId = UUID.randomUUID().toString()
+                    database.accountDao().recordLoanOpened(
+                        borrower = BorrowerEntity(
                             id = borrowerId,
                             direction = direction,
-                            name = values["name"].orEmpty().trim(),
+                            name = name,
                             status = "ACTIVE",
                             archiveReason = null,
                             createdAt = System.currentTimeMillis(),
                         ),
+                        loan = loan,
+                        transaction = pledgeTransaction(
+                            transactionId,
+                            loanDate(loan),
+                            "Loan ${if (direction == "LENT") "given" else "taken"}: $name",
+                            "WEALTH_TRANSFER",
+                        ),
+                        postings = lendingPostings(transactionId, direction == "LENT", false, loan.id, accountId, loan.principalMinor),
                     )
-                    database.loanDao().insert(loanFrom(borrowerId, values))
                 }
                 loadAccounts()
             } catch (error: SQLException) {
                 Log.e(TAG, "Could not save borrower", error)
                 Toast.makeText(this@MainActivity, "The borrower could not be saved. Check device storage.", Toast.LENGTH_LONG).show()
+            } catch (error: IllegalArgumentException) {
+                Log.e(TAG, "Could not save borrower", error)
+                Toast.makeText(this@MainActivity, "The loan could not be saved.", Toast.LENGTH_LONG).show()
             }
         }
     }
 
+    /** Gives or takes another loan from an existing borrower. */
     private fun saveLoan(borrowerId: String, values: Map<String, String>) {
         lifecycleScope.launch {
             try {
-                withContext(Dispatchers.IO) { database.loanDao().insert(loanFrom(borrowerId, values)) }
+                val accountId = values["accountId"].orEmpty()
+                val borrower = borrowers.firstOrNull { it.id == borrowerId }
+                if (borrower == null || accountId.isBlank()) {
+                    Toast.makeText(this@MainActivity, "Choose the account the money moves through.", Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
+                val loan = loanFrom(borrowerId, values)
+                withContext(Dispatchers.IO) {
+                    val transactionId = UUID.randomUUID().toString()
+                    database.accountDao().recordLoanOpened(
+                        borrower = null,
+                        loan = loan,
+                        transaction = pledgeTransaction(
+                            transactionId,
+                            loanDate(loan),
+                            "Loan ${if (borrower.direction == "LENT") "given" else "taken"}: ${borrower.name}",
+                            "WEALTH_TRANSFER",
+                        ),
+                        postings = lendingPostings(transactionId, borrower.direction == "LENT", false, loan.id, accountId, loan.principalMinor),
+                    )
+                }
                 loadAccounts()
             } catch (error: SQLException) {
                 Log.e(TAG, "Could not save loan", error)
                 Toast.makeText(this@MainActivity, "The loan could not be saved. Check device storage.", Toast.LENGTH_LONG).show()
+            } catch (error: IllegalArgumentException) {
+                Log.e(TAG, "Could not save loan", error)
+                Toast.makeText(this@MainActivity, "The loan could not be saved.", Toast.LENGTH_LONG).show()
             }
         }
     }
+
+    private fun loanDate(loan: LoanEntity): LocalDate =
+        runCatching { LocalDate.parse(loan.startDate) }.getOrDefault(LocalDate.now())
 
     private fun loanFrom(borrowerId: String, values: Map<String, String>): LoanEntity {
         val principal = parseRupees(values["principal"])
@@ -699,23 +827,45 @@ class MainActivity : FragmentActivity() {
         )
     }
 
-    private fun recordRepayment(loanId: String, amountText: String) {
+    /** Records a repayment on a loan. The money moves into or out of the chosen account. */
+    private fun recordRepayment(loanId: String, amountText: String, accountId: String) {
         val loan = loans.firstOrNull { it.id == loanId } ?: return
+        val borrower = borrowers.firstOrNull { it.id == loan.borrowerId } ?: return
         val amount = parseRupees(amountText)
         if (amount <= 0L) {
             Toast.makeText(this, "Enter the repayment amount.", Toast.LENGTH_SHORT).show()
             return
         }
+        if (accountId.isBlank()) {
+            Toast.makeText(this, "Choose the account the money moves through.", Toast.LENGTH_SHORT).show()
+            return
+        }
         val left = repaymentOutstanding(loan.outstandingMinor, amount)
+        val applied = loan.outstandingMinor - left
+        if (applied <= 0L) {
+            Toast.makeText(this, "This loan is already paid.", Toast.LENGTH_SHORT).show()
+            return
+        }
         lifecycleScope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    database.loanDao().update(
-                        loan.copy(outstandingMinor = left, status = if (left == 0L) "CLOSED" else "OPEN"),
+                    val transactionId = UUID.randomUUID().toString()
+                    database.accountDao().recordLoanRepayment(
+                        loan = loan.copy(outstandingMinor = left, status = if (left == 0L) "CLOSED" else "OPEN"),
+                        transaction = pledgeTransaction(
+                            transactionId,
+                            LocalDate.now(),
+                            "Loan repayment: ${borrower.name}",
+                            "WEALTH_TRANSFER",
+                        ),
+                        postings = lendingPostings(transactionId, borrower.direction == "LENT", true, loan.id, accountId, applied),
                     )
                 }
                 loadAccounts()
             } catch (error: SQLException) {
+                Log.e(TAG, "Could not record repayment", error)
+                Toast.makeText(this@MainActivity, "The repayment could not be saved.", Toast.LENGTH_LONG).show()
+            } catch (error: IllegalArgumentException) {
                 Log.e(TAG, "Could not record repayment", error)
                 Toast.makeText(this@MainActivity, "The repayment could not be saved.", Toast.LENGTH_LONG).show()
             }
@@ -761,10 +911,11 @@ class MainActivity : FragmentActivity() {
                             bidPct = null,
                             assumedBid = null,
                             borrowRatePct = values["borrowRate"]?.toDoubleOrNull() ?: 12.0,
-                            reinvestRatePct = values["reinvestRate"]?.toDoubleOrNull() ?: 6.5,
+                            reinvestRatePct = values["reinvestRate"]?.toDoubleOrNull() ?: 7.5,
                             lendRatePct = values["lendRate"]?.toDoubleOrNull() ?: 18.0,
                             lendReinvestPct = values["lendReinvest"]?.toDoubleOrNull() ?: 12.0,
                             paymentModel = paymentModelFromLabel(values["model"]),
+                            tickSizeMinor = parseRupees(values["tickSize"]).takeIf { it > 0L } ?: 1_000_000L,
                             createdAt = System.currentTimeMillis(),
                             organiser = values["organiser"]?.trim()?.ifBlank { null },
                             startDate = values["startDate"]?.ifBlank { null },
@@ -799,6 +950,7 @@ class MainActivity : FragmentActivity() {
                             lendRatePct = values["lendRate"]?.toDoubleOrNull() ?: chit.lendRatePct,
                             lendReinvestPct = values["lendReinvest"]?.toDoubleOrNull() ?: chit.lendReinvestPct,
                             paymentModel = paymentModelFromLabel(values["model"]),
+                            tickSizeMinor = parseRupees(values["tickSize"]).takeIf { it > 0L } ?: chit.tickSizeMinor,
                             organiser = values["organiser"]?.trim()?.ifBlank { null },
                             startDate = values["startDate"]?.ifBlank { null },
                         ),
@@ -812,7 +964,7 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    /** Saves one auction stage: its discount (locked when [StageSave.locked]), months for the bid and instalment. */
+    /** Saves one auction stage: its discount, months for the bid, gap, monthly amount paid and lending period. */
     private fun setChitStage(chitId: String, stageNo: Int, save: StageSave) {
         lifecycleScope.launch {
             try {
@@ -823,8 +975,9 @@ class MainActivity : FragmentActivity() {
                             stageNo = stageNo,
                             discountMinor = save.discountMinor,
                             monthsForBid = save.monthsForBid,
-                            instalmentOverrideMinor = save.instalmentOverrideMinor,
-                            locked = save.locked,
+                            instalmentOverrideMinor = save.monthlyPaidMinor,
+                            gapMonths = save.gapMonths,
+                            lendMonths = save.lendMonths,
                         ),
                     )
                 }
@@ -837,10 +990,38 @@ class MainActivity : FragmentActivity() {
     }
 
     /** Sets the amount paid for one instalment, or removes it (null) so the monthly amount applies again. */
-    private fun setChitInstalment(chitId: String, installment: Int, amountMinor: Long?) {
+    /**
+     * Saves an instalment paid. The change from the amount already recorded moves through the chosen account;
+     * an instalment recorded before this was kept is posted in full the first time it is edited.
+     */
+    private fun setChitInstalment(chitId: String, installment: Int, amountMinor: Long?, accountId: String?) {
+        val previous = chitInstalments.firstOrNull { it.chitId == chitId && it.installment == installment }?.amountMinor ?: 0L
+        val delta = (amountMinor ?: 0L) - previous
+        if (delta != 0L && accountId.isNullOrBlank()) {
+            Toast.makeText(this, "Choose the account the money moves through.", Toast.LENGTH_SHORT).show()
+            return
+        }
         lifecycleScope.launch {
             try {
                 withContext(Dispatchers.IO) {
+                    if (delta != 0L) {
+                        val transactionId = UUID.randomUUID().toString()
+                        database.accountDao().recordWealthTransfer(
+                            transaction = pledgeTransaction(
+                                transactionId,
+                                LocalDate.now(),
+                                "Chit instalment $installment",
+                                "WEALTH_TRANSFER",
+                            ),
+                            postings = chitPostings(
+                                transactionId,
+                                chitId,
+                                accountId.orEmpty(),
+                                kotlin.math.abs(delta),
+                                intoChit = delta > 0L,
+                            ),
+                        )
+                    }
                     if (amountMinor == null) {
                         database.chitDao().clearInstalment(chitId, installment)
                     } else {
@@ -851,6 +1032,299 @@ class MainActivity : FragmentActivity() {
             } catch (error: SQLException) {
                 Log.e(TAG, "Could not update instalment", error)
                 Toast.makeText(this@MainActivity, "The instalment could not be saved.", Toast.LENGTH_LONG).show()
+            } catch (error: IllegalArgumentException) {
+                Log.e(TAG, "Could not update instalment", error)
+                Toast.makeText(this@MainActivity, "The instalment could not be saved.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** Every transaction that touches one account, newest first. */
+    private suspend fun loadAccountTransactions(accountId: String): List<AccountTxnRow> =
+        withContext(Dispatchers.IO) { database.accountDao().getAccountTransactions(accountId) }
+
+    /** Sets an asset's market value. This is not cash: no bank or cash balance changes. */
+    /** Books a loan against an asset: money in, a liability, the asset marked PLEDGED, and any fee as a charge. */
+    private fun pledgeAsset(asset: AssetEntity, draft: AssetPledgeDraft) {
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val pledgeId = UUID.randomUUID().toString()
+                    val transactionId = UUID.randomUUID().toString()
+                    val lender = draft.lender.trim()
+                    val postings = mutableListOf(
+                        pledgePosting(transactionId, "ACCOUNT:${draft.accountId}", "DEBIT", draft.sanctionedMinor),
+                        pledgePosting(transactionId, "EXTERNAL:LIABILITY:$pledgeId", "CREDIT", draft.sanctionedMinor),
+                    )
+                    if (draft.feeMinor > 0L) {
+                        postings += pledgePosting(transactionId, "ACCOUNT:${draft.accountId}", "CREDIT", draft.feeMinor)
+                        postings += pledgePosting(transactionId, "EXTERNAL:LOAN_CHARGES", "DEBIT", draft.feeMinor)
+                    }
+                    database.accountDao().createAssetPledge(
+                        pledge = AssetPledgeEntity(
+                            id = pledgeId,
+                            assetId = asset.id,
+                            lender = lender,
+                            sanctionedMinor = draft.sanctionedMinor,
+                            feeMinor = draft.feeMinor,
+                            depositAccountId = draft.accountId,
+                            ratePct = draft.ratePct,
+                            startDate = draft.startDate.toString(),
+                            status = "OPEN",
+                            createdAt = System.currentTimeMillis(),
+                        ),
+                        transaction = pledgeTransaction(
+                            transactionId,
+                            draft.startDate,
+                            "Pledge loan: ${asset.name} ($lender)",
+                            "PLEDGE_LOAN",
+                        ),
+                        postings = postings,
+                    )
+                }
+                loadAccounts()
+                Toast.makeText(this@MainActivity, "Asset pledged.", Toast.LENGTH_SHORT).show()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not pledge asset", error)
+                Toast.makeText(this@MainActivity, "The pledge could not be saved.", Toast.LENGTH_LONG).show()
+            } catch (error: IllegalArgumentException) {
+                Log.e(TAG, "Could not pledge asset", error)
+                Toast.makeText(this@MainActivity, "This asset cannot be pledged now.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** Records a repayment: principal reduces the loan, interest is an expense, both paid from the chosen account. */
+    private fun repayPledge(pledge: AssetPledgeInfo, draft: PledgeRepaymentDraft) {
+        lifecycleScope.launch {
+            try {
+                val cleared = withContext(Dispatchers.IO) {
+                    val transactionId = UUID.randomUUID().toString()
+                    val postings = mutableListOf<PostingEntity>()
+                    if (draft.principalMinor > 0L) {
+                        postings += pledgePosting(transactionId, "EXTERNAL:LIABILITY:${pledge.id}", "DEBIT", draft.principalMinor)
+                        postings += pledgePosting(transactionId, "ACCOUNT:${draft.accountId}", "CREDIT", draft.principalMinor)
+                    }
+                    if (draft.interestMinor > 0L) {
+                        postings += pledgePosting(transactionId, "EXTERNAL:INTEREST_EXPENSE", "DEBIT", draft.interestMinor)
+                        postings += pledgePosting(transactionId, "ACCOUNT:${draft.accountId}", "CREDIT", draft.interestMinor)
+                    }
+                    database.accountDao().recordPledgeRepayment(
+                        repayment = PledgeRepaymentEntity(
+                            id = UUID.randomUUID().toString(),
+                            pledgeId = pledge.id,
+                            repaymentDate = draft.date.toString(),
+                            principalMinor = draft.principalMinor,
+                            interestMinor = draft.interestMinor,
+                            ledgerTransactionId = transactionId,
+                            createdAt = System.currentTimeMillis(),
+                        ),
+                        transaction = pledgeTransaction(
+                            transactionId,
+                            draft.date,
+                            "Loan repayment: ${pledge.lender}",
+                            "PLEDGE_REPAYMENT",
+                        ),
+                        postings = postings,
+                    )
+                }
+                loadAccounts()
+                Toast.makeText(
+                    this@MainActivity,
+                    if (cleared) "Loan cleared. The asset is free again." else "Repayment recorded.",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not record repayment", error)
+                Toast.makeText(this@MainActivity, "The repayment could not be saved.", Toast.LENGTH_LONG).show()
+            } catch (error: IllegalArgumentException) {
+                Log.e(TAG, "Could not record repayment", error)
+                Toast.makeText(this@MainActivity, "This repayment cannot be saved.", Toast.LENGTH_LONG).show()
+            } catch (error: IllegalStateException) {
+                Log.e(TAG, "Could not record repayment", error)
+                Toast.makeText(this@MainActivity, "This loan could not be found.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun pledgeTransaction(id: String, date: LocalDate, description: String, kind: String) = LedgerTransactionEntity(
+        id = id,
+        date = date.toString(),
+        description = description,
+        kind = kind,
+        createdAt = System.currentTimeMillis(),
+        fxRate = null,
+    )
+
+    private fun pledgePosting(transactionId: String, accountRef: String, side: String, amountMinor: Long) = PostingEntity(
+        id = UUID.randomUUID().toString(),
+        transactionId = transactionId,
+        accountRef = accountRef,
+        side = side,
+        amountMinor = amountMinor,
+        currency = "INR",
+    )
+
+    /** Records the paying account for an asset added before that was kept. The money leaves the account, dated when the asset was added. */
+    private fun linkAssetPurchase(asset: AssetEntity, accountId: String) {
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val cost = calcAsset(AssetType.valueOf(asset.type), decodeAssetFields(asset.fieldsJson)).value ?: 0L
+                    require(cost > 0L)
+                    val transactionId = UUID.randomUUID().toString()
+                    val date = java.time.Instant.ofEpochMilli(asset.createdAt).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+                    database.accountDao().linkAssetPurchase(
+                        assetId = asset.id,
+                        accountId = accountId,
+                        transaction = pledgeTransaction(transactionId, date, "Bought: ${asset.name}", "WEALTH_PURCHASE"),
+                        postings = listOf(
+                            pledgePosting(transactionId, "EXTERNAL:ASSET:${asset.id}", "DEBIT", cost),
+                            pledgePosting(transactionId, "ACCOUNT:$accountId", "CREDIT", cost),
+                        ),
+                    )
+                }
+                loadAccounts()
+                Toast.makeText(this@MainActivity, "Paying account recorded.", Toast.LENGTH_SHORT).show()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not link asset", error)
+                Toast.makeText(this@MainActivity, "The paying account could not be saved.", Toast.LENGTH_LONG).show()
+            } catch (error: IllegalArgumentException) {
+                Log.e(TAG, "Could not link asset", error)
+                Toast.makeText(this@MainActivity, "This asset cannot be linked.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** Records the paying account for an item added before that was kept. The money leaves the account, dated when the item was added. */
+    private fun linkInventoryPurchase(item: InventoryEntity, accountId: String) {
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val cost = calcInventory(item).cost
+                    require(cost > 0L)
+                    val transactionId = UUID.randomUUID().toString()
+                    val date = java.time.Instant.ofEpochMilli(item.createdAt).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+                    database.accountDao().linkInventoryPurchase(
+                        itemId = item.id,
+                        accountId = accountId,
+                        transaction = pledgeTransaction(transactionId, date, "Bought: ${item.name}", "WEALTH_PURCHASE"),
+                        postings = listOf(
+                            pledgePosting(transactionId, "EXTERNAL:ITEM:${item.id}", "DEBIT", cost),
+                            pledgePosting(transactionId, "ACCOUNT:$accountId", "CREDIT", cost),
+                        ),
+                    )
+                }
+                loadAccounts()
+                Toast.makeText(this@MainActivity, "Paying account recorded.", Toast.LENGTH_SHORT).show()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not link item", error)
+                Toast.makeText(this@MainActivity, "The paying account could not be saved.", Toast.LENGTH_LONG).show()
+            } catch (error: IllegalArgumentException) {
+                Log.e(TAG, "Could not link item", error)
+                Toast.makeText(this@MainActivity, "This item cannot be linked.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun saveRevaluation(asset: AssetEntity, date: LocalDate, newValueMinor: Long) {
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val fields = decodeAssetFields(asset.fieldsJson)
+                    val previous = calcAsset(AssetType.valueOf(asset.type), fields).value ?: 0L
+                    val delta = newValueMinor - previous
+                    if (delta == 0L) return@withContext
+                    val transactionId = UUID.randomUUID().toString()
+                    val increase = delta > 0L
+                    val amount = kotlin.math.abs(delta)
+                    database.accountDao().recordRevaluation(
+                        transaction = LedgerTransactionEntity(
+                            id = transactionId,
+                            date = date.toString(),
+                            description = "Revaluation: ${asset.name}",
+                            kind = "REVALUATION",
+                            createdAt = System.currentTimeMillis(),
+                            fxRate = null,
+                        ),
+                        postings = listOf(
+                            PostingEntity(
+                                id = UUID.randomUUID().toString(),
+                                transactionId = transactionId,
+                                accountRef = "EXTERNAL:ASSET:${asset.id}",
+                                side = if (increase) "DEBIT" else "CREDIT",
+                                amountMinor = amount,
+                                currency = "INR",
+                            ),
+                            PostingEntity(
+                                id = UUID.randomUUID().toString(),
+                                transactionId = transactionId,
+                                accountRef = "EXTERNAL:REVALUATION_RESERVE",
+                                side = if (increase) "CREDIT" else "DEBIT",
+                                amountMinor = amount,
+                                currency = "INR",
+                            ),
+                        ),
+                        asset = asset,
+                        fieldsJson = encodeAssetFields(
+                            fields + mapOf(REVALUED_KEY to newValueMinor.toString(), REVALUED_ON_KEY to date.toString()),
+                        ),
+                        valuation = AssetValuationEntity(
+                            id = UUID.randomUUID().toString(),
+                            assetId = asset.id,
+                            valuationDate = date.toString(),
+                            previousValueMinor = previous,
+                            newValueMinor = newValueMinor,
+                            deltaMinor = delta,
+                            createdAt = System.currentTimeMillis(),
+                        ),
+                    )
+                }
+                loadAccounts()
+                Toast.makeText(this@MainActivity, "Value updated.", Toast.LENGTH_SHORT).show()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not update asset value", error)
+                Toast.makeText(this@MainActivity, "The value could not be saved.", Toast.LENGTH_LONG).show()
+            } catch (error: IllegalArgumentException) {
+                Log.e(TAG, "Could not update asset value", error)
+                Toast.makeText(this@MainActivity, "The value could not be saved.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** Deletes an entry and its photos. */
+    private fun deleteEntry(entry: EntryRow) {
+        lifecycleScope.launch {
+            try {
+                val removed = withContext(Dispatchers.IO) { database.accountDao().deleteEntry(entry.id) }
+                removed.forEach { EntryPhotos.delete(this@MainActivity, entry.id, it.fileName) }
+                loadAccounts()
+                Toast.makeText(this@MainActivity, "Entry deleted.", Toast.LENGTH_SHORT).show()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not delete entry", error)
+                Toast.makeText(this@MainActivity, "The entry could not be deleted.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** Deletes an account and its opening balance, unless it has other entries. */
+    private fun deleteAccount(row: AccountWithBalance) {
+        lifecycleScope.launch {
+            try {
+                val deleted = withContext(Dispatchers.IO) { database.accountDao().deleteAccountIfUnused(row.account.id) }
+                if (deleted) {
+                    loadAccounts()
+                    Toast.makeText(this@MainActivity, "Account deleted.", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(
+                        this@MainActivity,
+                        "This account has other entries. Delete them first, then delete the account.",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not delete account", error)
+                Toast.makeText(this@MainActivity, "The account could not be deleted.", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -940,14 +1414,49 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    /**
+     * Postings for money moving between an account and a chit fund. [intoChit] is true when money is
+     * paid into the chit (an instalment) and false when it comes out to the account (a prize).
+     */
+    private fun chitPostings(
+        transactionId: String,
+        chitId: String,
+        accountId: String,
+        amountMinor: Long,
+        intoChit: Boolean,
+    ): List<PostingEntity> = listOf(
+        pledgePosting(transactionId, "ACCOUNT:$accountId", if (intoChit) "CREDIT" else "DEBIT", amountMinor),
+        pledgePosting(transactionId, "EXTERNAL:CHIT:$chitId", if (intoChit) "DEBIT" else "CREDIT", amountMinor),
+    )
+
+    /** Records the prize. Only the change from the prize already recorded is posted, through the chosen account. */
     private fun recordChitPrize(id: String, values: Map<String, String>) {
         val chit = chits.firstOrNull { it.id == id } ?: return
+        val prize = parseRupees(values["prize"])
+        val delta = prize - chit.prize
+        val accountId = values["accountId"].orEmpty()
+        if (delta != 0L && accountId.isBlank()) {
+            Toast.makeText(this, "Choose the account the prize goes into.", Toast.LENGTH_SHORT).show()
+            return
+        }
         lifecycleScope.launch {
             try {
                 withContext(Dispatchers.IO) {
+                    if (delta != 0L) {
+                        val transactionId = UUID.randomUUID().toString()
+                        database.accountDao().recordWealthTransfer(
+                            transaction = pledgeTransaction(
+                                transactionId,
+                                LocalDate.now(),
+                                "Chit prize (instalment ${values["installment"].orEmpty()})",
+                                "WEALTH_TRANSFER",
+                            ),
+                            postings = chitPostings(transactionId, id, accountId, kotlin.math.abs(delta), intoChit = delta < 0L),
+                        )
+                    }
                     database.chitDao().update(
                         chit.copy(
-                            prize = parseRupees(values["prize"]),
+                            prize = prize,
                             wonMonth = values["installment"]?.toIntOrNull() ?: 0,
                             bidPct = values["bid"]?.toDoubleOrNull(),
                         ),
@@ -955,6 +1464,9 @@ class MainActivity : FragmentActivity() {
                 }
                 loadAccounts()
             } catch (error: SQLException) {
+                Log.e(TAG, "Could not record prize", error)
+                Toast.makeText(this@MainActivity, "The prize could not be saved.", Toast.LENGTH_LONG).show()
+            } catch (error: IllegalArgumentException) {
                 Log.e(TAG, "Could not record prize", error)
                 Toast.makeText(this@MainActivity, "The prize could not be saved.", Toast.LENGTH_LONG).show()
             }
@@ -983,11 +1495,16 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    private fun adjustPf(id: String, amountText: String, withdraw: Boolean) {
+    /** Adds to or withdraws from a PF account. The money moves to or from the chosen account. */
+    private fun adjustPf(id: String, amountText: String, withdraw: Boolean, accountId: String?) {
         val account = pfAccounts.firstOrNull { it.id == id } ?: return
         val amount = parseRupees(amountText)
         if (amount <= 0L) {
             Toast.makeText(this, "Enter the amount.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (accountId.isNullOrBlank()) {
+            Toast.makeText(this, "Choose the account.", Toast.LENGTH_SHORT).show()
             return
         }
         if (withdraw && amount > account.balanceMinor) {
@@ -997,9 +1514,31 @@ class MainActivity : FragmentActivity() {
         val newBalance = if (withdraw) account.balanceMinor - amount else account.balanceMinor + amount
         lifecycleScope.launch {
             try {
-                withContext(Dispatchers.IO) { database.pfDao().update(account.copy(balanceMinor = newBalance)) }
+                withContext(Dispatchers.IO) {
+                    val transactionId = UUID.randomUUID().toString()
+                    val postings = if (withdraw) {
+                        listOf(
+                            pledgePosting(transactionId, "ACCOUNT:$accountId", "DEBIT", amount),
+                            pledgePosting(transactionId, "EXTERNAL:PF:$id", "CREDIT", amount),
+                        )
+                    } else {
+                        listOf(
+                            pledgePosting(transactionId, "EXTERNAL:PF:$id", "DEBIT", amount),
+                            pledgePosting(transactionId, "ACCOUNT:$accountId", "CREDIT", amount),
+                        )
+                    }
+                    val label = if (withdraw) "PF withdrawal" else "PF contribution"
+                    database.accountDao().recordPfMovement(
+                        pf = account.copy(balanceMinor = newBalance),
+                        transaction = pledgeTransaction(transactionId, LocalDate.now(), "$label: ${account.kind}", "WEALTH_TRANSFER"),
+                        postings = postings,
+                    )
+                }
                 loadAccounts()
             } catch (error: SQLException) {
+                Log.e(TAG, "Could not update PF account", error)
+                Toast.makeText(this@MainActivity, "The change could not be saved.", Toast.LENGTH_LONG).show()
+            } catch (error: IllegalArgumentException) {
                 Log.e(TAG, "Could not update PF account", error)
                 Toast.makeText(this@MainActivity, "The change could not be saved.", Toast.LENGTH_LONG).show()
             }
@@ -1028,7 +1567,6 @@ class MainActivity : FragmentActivity() {
                     val cashMinor = if (isSell) gross - chargesMinor else gross + chargesMinor
                     val date = values["date"].orEmpty().ifBlank { LocalDate.now().toString() }
                     val symbol = values["symbol"].orEmpty().trim()
-                    val category = if (isSell) "Investment sale" else "Investments"
                     if (cashMinor <= 0L) throw SQLException("Trade cash value must be positive")
 
                     database.tradeDao().insert(
@@ -1045,13 +1583,12 @@ class MainActivity : FragmentActivity() {
                         ),
                     )
                     val transactionId = UUID.randomUUID().toString()
-                    val kind = if (isSell) "INCOME" else "EXPENSE"
-                    database.accountDao().addIncomeOrExpense(
+                    database.accountDao().recordWealthTransfer(
                         transaction = LedgerTransactionEntity(
                             id = transactionId,
                             date = date,
                             description = "${if (isSell) "Sell" else "Buy"} $quantity x $symbol",
-                            kind = kind,
+                            kind = "WEALTH_TRANSFER",
                             createdAt = System.currentTimeMillis(),
                             fxRate = null,
                         ),
@@ -1067,7 +1604,7 @@ class MainActivity : FragmentActivity() {
                             PostingEntity(
                                 id = UUID.randomUUID().toString(),
                                 transactionId = transactionId,
-                                accountRef = CATEGORY_REF_PREFIX + category,
+                                accountRef = "EXTERNAL:HOLDINGS:$symbol",
                                 side = if (isSell) "CREDIT" else "DEBIT",
                                 amountMinor = cashMinor,
                                 currency = "INR",
@@ -1334,6 +1871,7 @@ class MainActivity : FragmentActivity() {
                             endDate = draft.endDate?.toString(),
                             lastPostedDate = null,
                             createdAt = System.currentTimeMillis(),
+                            notes = draft.notes.trim(),
                         ),
                     )
                 }
@@ -1361,6 +1899,10 @@ class MainActivity : FragmentActivity() {
                             kind = rule.kind,
                             createdAt = System.currentTimeMillis(),
                             fxRate = null,
+                            fieldsJson = if (rule.notes.isBlank()) null else JSONObject()
+                                .put("values", JSONArray())
+                                .put("notes", rule.notes)
+                                .toString(),
                         ),
                         postings = listOf(
                             PostingEntity(
@@ -1780,6 +2322,13 @@ class MainActivity : FragmentActivity() {
             val loadedAssets = withContext(Dispatchers.IO) { database.assetDao().getAll() }
             assets.clear()
             assets.addAll(loadedAssets)
+            val loadedAssetPledges = withContext(Dispatchers.IO) { database.accountDao().getAssetPledges() }
+            assetPledges.clear()
+            assetPledges.addAll(loadedAssetPledges)
+            val loadedChitLedger = withContext(Dispatchers.IO) { database.accountDao().chitLedgerTotal() }
+            val loadedRepayments = withContext(Dispatchers.IO) { database.accountDao().getPledgeRepayments() }
+            pledgeRepayments.clear()
+            pledgeRepayments.addAll(loadedRepayments)
             val loadedInventory = withContext(Dispatchers.IO) { database.inventoryDao().getAll() }
             val loadedPledges = withContext(Dispatchers.IO) { database.pledgeDao().getAll() }
             val loadedPledgePayments = withContext(Dispatchers.IO) { database.pledgePaymentDao().getAll() }
@@ -1850,6 +2399,8 @@ class MainActivity : FragmentActivity() {
                 inventory = loadedInventory,
                 pledges = loadedPledges,
                 pledgePayments = loadedPledgePayments,
+                assetPledges = loadedAssetPledges,
+                chitLedgerMinor = loadedChitLedger,
                 borrowers = loadedBorrowers,
                 loans = loadedLoans,
                 pf = loadedPf,
@@ -2229,36 +2780,46 @@ private fun AccountBookScreen(
     onAuthenticate: () -> Unit,
     onSaveAccount: (String, AccountType, Money, String?) -> Unit,
     onUpdateAccount: (AccountEntity) -> Unit,
+    onDeleteAccount: (AccountWithBalance) -> Unit,
+    loadAccountTransactions: suspend (String) -> List<AccountTxnRow>,
     onPostBalanceAdjustment: (AccountWithBalance, Long) -> Unit,
     onLockChoice: (Boolean) -> Unit,
     entryAttachments: List<EntryAttachmentEntity>,
     onSaveCategoryEntry: (String?, String, EntrySave) -> Unit,
     assets: List<AssetEntity>,
-    onSaveAsset: (AssetType, String, Map<String, String>) -> Unit,
+    onSaveAsset: (AssetType, String, Map<String, String>, String?) -> Unit,
+    onLinkAssetPurchase: (AssetEntity, String) -> Unit,
     inventory: List<InventoryEntity>,
     pledges: List<PledgeEntity>,
     pledgePayments: List<PledgePaymentEntity>,
-    onSaveInventory: (InventoryKind, String, Map<String, String>) -> Unit,
+    onSaveInventory: (InventoryKind, String, Map<String, String>, String?) -> Unit,
+    onLinkInventoryPurchase: (InventoryEntity, String) -> Unit,
     onSavePledge: (String, Map<String, String>) -> Unit,
     borrowers: List<BorrowerEntity>,
     loans: List<LoanEntity>,
     onSaveBorrower: (Map<String, String>) -> Unit,
     onSaveLoan: (String, Map<String, String>) -> Unit,
-    onRepay: (String, String) -> Unit,
+    onRepay: (String, String, String) -> Unit,
     onArchive: (String, String) -> Unit,
     onReopen: (String) -> Unit,
     chits: List<ChitEntity>,
     chitInstalments: List<ChitInstalmentEntity>,
     chitStages: List<ChitStageEntity>,
     onSetChitStage: (String, Int, StageSave) -> Unit,
+    onDeleteEntry: (EntryRow) -> Unit,
+    onRevalueAsset: (AssetEntity, LocalDate, Long) -> Unit,
+    assetPledges: List<AssetPledgeInfo>,
+    pledgeRepayments: List<PledgeRepaymentEntity>,
+    onPledgeAsset: (AssetEntity, AssetPledgeDraft) -> Unit,
+    onRepayPledge: (AssetPledgeInfo, PledgeRepaymentDraft) -> Unit,
     onEditChit: (String, Map<String, String>) -> Unit,
-    onSetChitInstalment: (String, Int, Long?) -> Unit,
+    onSetChitInstalment: (String, Int, Long?, String?) -> Unit,
     onSaveChit: (Map<String, String>) -> Unit,
     onMarkChitPaid: (String) -> Unit,
     onRecordPrize: (String, Map<String, String>) -> Unit,
     pfAccounts: List<PfEntity>,
     onSavePf: (Map<String, String>) -> Unit,
-    onAdjustPf: (String, String, Boolean) -> Unit,
+    onAdjustPf: (String, String, Boolean, String?) -> Unit,
     trades: List<TradeEntity>,
     prices: List<SymbolPriceEntity>,
     onSaveTrade: (Map<String, String>) -> Unit,
@@ -2318,10 +2879,12 @@ private fun AccountBookScreen(
             onWriteOffLoan = onWriteOffLoan,
             assets = assets,
             onSaveAsset = onSaveAsset,
+            onLinkAssetPurchase = onLinkAssetPurchase,
             inventory = inventory,
             pledges = pledges,
             pledgePayments = pledgePayments,
             onSaveInventory = onSaveInventory,
+            onLinkInventoryPurchase = onLinkInventoryPurchase,
             onSavePledge = onSavePledge,
             borrowers = borrowers,
             loans = loans,
@@ -2373,6 +2936,8 @@ private fun AccountBookScreen(
                     accounts = accounts,
                     onSaveAccount = onSaveAccount,
                     onUpdateAccount = onUpdateAccount,
+                    onDeleteAccount = onDeleteAccount,
+                    loadAccountTransactions = loadAccountTransactions,
                     onPostBalanceAdjustment = onPostBalanceAdjustment,
                 )
             },
@@ -2381,6 +2946,12 @@ private fun AccountBookScreen(
             chitInstalments = chitInstalments,
             chitStages = chitStages,
             onSetChitStage = onSetChitStage,
+            onDeleteEntry = onDeleteEntry,
+            onRevalueAsset = onRevalueAsset,
+            assetPledges = assetPledges,
+            pledgeRepayments = pledgeRepayments,
+            onPledgeAsset = onPledgeAsset,
+            onRepayPledge = onRepayPledge,
             onEditChit = onEditChit,
             onSetChitInstalment = onSetChitInstalment,
         )
@@ -2586,16 +3157,22 @@ private fun AccountSetupScreen(
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @androidx.compose.runtime.Composable
 private fun AccountsScreen(
     accounts: List<AccountWithBalance>,
     onSaveAccount: (String, AccountType, Money, String?) -> Unit,
     onUpdateAccount: (AccountEntity) -> Unit,
+    onDeleteAccount: (AccountWithBalance) -> Unit,
+    loadAccountTransactions: suspend (String) -> List<AccountTxnRow>,
     onPostBalanceAdjustment: (AccountWithBalance, Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var isAddingAccount by rememberSaveable { mutableStateOf(false) }
     var editingId by rememberSaveable { mutableStateOf<String?>(null) }
+    var actionAccount by remember { mutableStateOf<AccountWithBalance?>(null) }
+    var viewingId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
     if (isAddingAccount) {
         AccountSetupScreen(onSaveAccount = { name, type, openingBalance, fxRate ->
             onSaveAccount(name, type, openingBalance, fxRate)
@@ -2622,19 +3199,60 @@ private fun AccountsScreen(
         }
         editingId = null
     }
+    viewingId?.let { id ->
+        val row = accounts.firstOrNull { it.account.id == id }
+        if (row != null) {
+            AccountTransactionsView(
+                row = row,
+                loadTransactions = loadAccountTransactions,
+                onBack = { viewingId = null },
+            )
+            return
+        }
+        viewingId = null
+    }
+    if (showSettings) {
+        AccountSettingsView(
+            onBack = { showSettings = false },
+            onAddAccount = {
+                showSettings = false
+                isAddingAccount = true
+            },
+        )
+        return
+    }
+    actionAccount?.let { row ->
+        ItemActionsDialog(
+            title = row.account.name,
+            deleteMessage = "This account and its opening balance will be removed. Accounts that have other entries cannot be deleted.",
+            onEdit = { actionAccount = null; editingId = row.account.id },
+            onDelete = { actionAccount = null; onDeleteAccount(row) },
+            onDismiss = { actionAccount = null },
+        )
+    }
     Column(
         modifier = modifier
             .fillMaxSize()
             .padding(horizontal = 24.dp, vertical = 32.dp),
     ) {
-        Text("Accounts", style = MaterialTheme.typography.headlineMedium)
-        Text(
-            "Your account balances",
-            modifier = Modifier.padding(top = 6.dp, bottom = 20.dp),
-            style = MaterialTheme.typography.bodyLarge,
-        )
-        NetWorthToggle(NetWorthModules.ACCOUNTS, "Bank and cash accounts in net worth")
-        NetWorthToggle(NetWorthModules.SECURITY, "Security deposits in net worth")
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Accounts", style = MaterialTheme.typography.headlineMedium)
+                Text(
+                    "Your account balances",
+                    modifier = Modifier.padding(top = 6.dp),
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+            }
+            IconButton(onClick = { showSettings = true }) {
+                Icon(Icons.Filled.Settings, contentDescription = "Account settings")
+            }
+        }
         LazyColumn(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -2649,7 +3267,10 @@ private fun AccountsScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { editingId = row.account.id }
+                            .combinedClickable(
+                                onClick = { viewingId = row.account.id },
+                                onLongClick = { actionAccount = row },
+                            )
                             .padding(16.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
@@ -2669,14 +3290,6 @@ private fun AccountsScreen(
                     }
                 }
             }
-        }
-        OutlinedButton(
-            onClick = { isAddingAccount = true },
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 16.dp),
-        ) {
-            Text("Add account")
         }
     }
 }
@@ -2808,4 +3421,94 @@ private fun parseRupeesToMinor(text: String): Long? {
 private fun formatMinorUnits(minor: Long): String {
     val value = BigDecimal.valueOf(minor, 2).setScale(2)
     return "%,.2f".format(java.util.Locale("en", "IN"), value)
+}
+
+/** The transactions that touch one account, newest first. A long press on the account list opens Edit or Delete instead. */
+@androidx.compose.runtime.Composable
+private fun AccountTransactionsView(
+    row: AccountWithBalance,
+    loadTransactions: suspend (String) -> List<AccountTxnRow>,
+    onBack: () -> Unit,
+) {
+    var transactions by remember(row.account.id) { mutableStateOf<List<AccountTxnRow>?>(null) }
+    LaunchedEffect(row.account.id, row.balanceMinor) {
+        transactions = loadTransactions(row.account.id)
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 24.dp, vertical = 32.dp),
+    ) {
+        TextButton(onClick = onBack) { Text("Back to accounts") }
+        Text(row.account.name, style = MaterialTheme.typography.headlineMedium)
+        Text(
+            "Balance ${row.account.currency} ${formatMinorUnits(row.balanceMinor)}",
+            modifier = Modifier.padding(top = 6.dp, bottom = 20.dp),
+            style = MaterialTheme.typography.bodyLarge,
+        )
+        val list = transactions
+        when {
+            list == null -> Text("Loading transactions…")
+            list.isEmpty() -> Text("No transactions in this account yet.")
+            else -> LazyColumn(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                items(list) { txn ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(txn.description, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+                            Text(
+                                txn.date + " · " + txn.kind.lowercase().replaceFirstChar { it.uppercase() },
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                        Text(
+                            (if (txn.side == "DEBIT") "+" else "−") + txn.currency + " " + formatMinorUnits(txn.amountMinor),
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Account settings: which accounts count in net worth, and adding an account. */
+@androidx.compose.runtime.Composable
+private fun AccountSettingsView(
+    onBack: () -> Unit,
+    onAddAccount: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp, vertical = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        TextButton(onClick = onBack) { Text("Back to accounts") }
+        Text("Account settings", style = MaterialTheme.typography.headlineMedium)
+        NetWorthToggle(NetWorthModules.ACCOUNTS, "Bank and cash accounts in net worth")
+        NetWorthToggle(NetWorthModules.SECURITY, "Security deposits in net worth")
+        Text("Net worth: what counts", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
+        NetWorthToggle(NetWorthModules.TRADING, "Portfolio (demat and holdings)")
+        NetWorthToggle(NetWorthModules.PF, "PF accounts")
+        NetWorthToggle(NetWorthModules.ASSETS, "Assets (vehicles, deposits, investments)")
+        NetWorthToggle(NetWorthModules.INVENTORY, "Gold, property and other items")
+        NetWorthToggle(NetWorthModules.BUSINESS, "Businesses")
+        NetWorthToggle(NetWorthModules.BORROWERS, "Lent and borrowed money")
+        NetWorthToggle(NetWorthModules.PLEDGES, "Pledge loans")
+        OutlinedButton(
+            onClick = onAddAccount,
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+        ) {
+            Text("Add account")
+        }
+    }
 }
