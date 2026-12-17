@@ -38,10 +38,16 @@ import com.example.ledgerapp.recurring.DueItem
 import com.example.ledgerapp.recurring.Frequency
 import com.example.ledgerapp.recurring.RecurringDraft
 import com.example.ledgerapp.recurring.nextDue
+import com.example.ledgerapp.recurring.WealthTarget
+import com.example.ledgerapp.recurring.destinationLabel
+import com.example.ledgerapp.recurring.wealthTargetsFor
 import java.time.LocalDate
 
-private fun signedAmount(kind: String, minor: Long): String =
-    (if (kind == "INCOME") "+" else "-") + formatInr(minor)
+private fun signedAmount(kind: String, minor: Long): String = when (kind) {
+    "TRANSFER" -> formatInr(minor)
+    "INCOME" -> "+" + formatInr(minor)
+    else -> "-" + formatInr(minor)
+}
 
 @Composable
 fun RecurringScreen(
@@ -80,7 +86,7 @@ fun RecurringScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(due.rule.name, fontWeight = FontWeight.SemiBold)
-                        MutedText("${due.date} · ${due.rule.category} · ${accountName(due.rule.accountId)}")
+                        MutedText("${due.date} · ${destinationLabel(due.rule) { accountName(it) }}")
                     }
                     Text(signedAmount(due.rule.kind, due.rule.amountMinor))
                 }
@@ -95,7 +101,7 @@ fun RecurringScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(rule.name, fontWeight = FontWeight.SemiBold)
                         MutedText(
-                            "${rule.category} · ${Frequency.valueOf(rule.frequency).label} · " +
+                            "${destinationLabel(rule) { accountName(it) }} · ${Frequency.valueOf(rule.frequency).label} · " +
                                 "next ${nextDue(rule)?.toString() ?: "ended"}",
                         )
                     }
@@ -112,6 +118,7 @@ fun RecurringScreen(
 fun RecurringFormScreen(
     accounts: List<AccountWithBalance>,
     subCategories: List<SubCategoryEntity>,
+    wealthTargets: List<WealthTarget>,
     onBack: () -> Unit,
     onSave: (RecurringDraft) -> Unit,
 ) {
@@ -128,8 +135,12 @@ fun RecurringFormScreen(
     var hasEnd by remember { mutableStateOf(false) }
     var endDate by remember { mutableStateOf(today.plusYears(1)) }
     var error by remember { mutableStateOf<String?>(null) }
+    /** "" for none, "ACCOUNT:<id>" for another account, or "WEALTH:<ref>" for a wealth item. */
+    var destId by remember { mutableStateOf("") }
 
     val categories = categoriesFor(kind)
+    val destWealth = wealthTargets.firstOrNull { destId == "WEALTH:${it.ref}" }
+    val usesCategory = kind != "TRANSFER" && destWealth == null
     val frequencies = Frequency.entries
 
     Column(
@@ -142,14 +153,14 @@ fun RecurringFormScreen(
         ScreenHeader("Recurring entry", onBack)
         AppCard {
             Text("Type", fontWeight = FontWeight.SemiBold)
-            listOf("INCOME" to "Money in", "EXPENSE" to "Money out").forEach { (value, label) ->
+            listOf("INCOME" to "Money in", "EXPENSE" to "Money out", "TRANSFER" to "Transfer").forEach { (value, label) ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { kind = value; categoryIndex = 0 },
+                        .clickable { kind = value; categoryIndex = 0; destId = "" },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    RadioButton(selected = kind == value, onClick = { kind = value; categoryIndex = 0 })
+                    RadioButton(selected = kind == value, onClick = { kind = value; categoryIndex = 0; destId = "" })
                     Text(label)
                 }
             }
@@ -172,7 +183,7 @@ fun RecurringFormScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
         }
-        AppCard {
+        if (usesCategory) AppCard {
             Text("Category", fontWeight = FontWeight.SemiBold)
             categories.forEachIndexed { i, category ->
                 Row(
@@ -228,6 +239,44 @@ fun RecurringFormScreen(
             }
         }
         AppCard {
+            Text(if (kind == "TRANSFER") "Send to" else "Wealth item (optional)", fontWeight = FontWeight.SemiBold)
+            if (kind == "TRANSFER") {
+                accounts.forEach { account ->
+                    val id = "ACCOUNT:${account.account.id}"
+                    if (account != accounts.getOrNull(accountIndex)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable { destId = id },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = destId == id, onClick = { destId = id })
+                            Text(account.account.name)
+                        }
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable { destId = "" },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(selected = destId.isEmpty(), onClick = { destId = "" })
+                    Text("No, keep it in the account")
+                }
+            }
+            wealthTargetsFor(kind, wealthTargets).forEach { target ->
+                val id = "WEALTH:${target.ref}"
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable { destId = id },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(selected = destId == id, onClick = { destId = id })
+                    Text(target.label)
+                }
+            }
+            if (kind != "TRANSFER" && wealthTargetsFor(kind, wealthTargets).isEmpty()) {
+                MutedText("PF accounts and businesses appear here once you add them.")
+            }
+        }
+        AppCard {
             Text("Frequency", fontWeight = FontWeight.SemiBold)
             frequencies.forEachIndexed { i, frequency ->
                 Row(
@@ -263,10 +312,13 @@ fun RecurringFormScreen(
         Button(
             onClick = {
                 val account = accounts.getOrNull(accountIndex)
+                val destAccountId = destId.removePrefix("ACCOUNT:").takeIf { destId.startsWith("ACCOUNT:") }
                 error = when {
                     name.isBlank() -> "Enter a name."
                     parseRupees(amountText) <= 0L -> "Enter the amount."
                     account == null -> "Add an account first."
+                    kind == "TRANSFER" && destAccountId == null && destWealth == null -> "Choose where the money goes."
+                    destAccountId != null && destAccountId == account.account.id -> "Choose a different account to send to."
                     account.account.currency != "INR" -> "Recurring entries work in INR accounts only."
                     hasEnd && endDate < startDate -> "The end date is before the first date."
                     else -> null
@@ -276,10 +328,13 @@ fun RecurringFormScreen(
                         RecurringDraft(
                             kind = kind,
                             name = name,
-                            category = categories[categoryIndex].let {
+                            category = if (!usesCategory) "" else categories[categoryIndex].let {
                                 if (subCategory.isBlank()) it else it + SUB_CATEGORY_SEPARATOR + subCategory
                             },
                             accountId = account.account.id,
+                            toAccountId = destAccountId,
+                            wealthRef = destWealth?.ref,
+                            wealthLabel = destWealth?.label,
                             amountText = amountText,
                             frequency = frequencies[frequencyIndex],
                             startDate = startDate,

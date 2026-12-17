@@ -20,6 +20,12 @@ data class RecurringDraft(
     val startDate: LocalDate,
     val endDate: LocalDate?,
     val notes: String = "",
+    /** For transfers to an account: the account the money goes to. */
+    val toAccountId: String? = null,
+    /** For wealth entries: the ledger reference of the PF account or business, such as EXTERNAL:PF:<id>. */
+    val wealthRef: String? = null,
+    /** The wealth item's name, kept on the rule so it can be shown without looking the item up. */
+    val wealthLabel: String? = null,
 )
 
 /** A due date that has not been confirmed yet. */
@@ -67,6 +73,7 @@ fun dueItems(rules: List<RecurringEntity>, today: LocalDate): List<DueItem> =
 
 /** Monthly effect of one rule in paise: income positive, expense negative. Quarterly is a third, yearly a twelfth. */
 fun monthlyEffectMinor(rule: RecurringEntity): Long {
+    if (rule.kind == "TRANSFER") return 0L
     val per = Math.round(rule.amountMinor.toDouble() / Frequency.valueOf(rule.frequency).months)
     return if (rule.kind == "INCOME") per else -per
 }
@@ -75,3 +82,22 @@ fun monthlyEffectMinor(rule: RecurringEntity): Long {
 fun netPerMonthMinor(rules: List<RecurringEntity>, today: LocalDate): Long =
     rules.filter { it.endDate == null || LocalDate.parse(it.endDate) >= today }
         .sumOf { monthlyEffectMinor(it) }
+
+/** A wealth item a recurring entry can post to: a PF account (ledger ref EXTERNAL:PF:<id>) or a business. */
+data class WealthTarget(val ref: String, val label: String)
+
+/** PF accounts only for money coming back out of wealth; any wealth item for everything else. */
+fun wealthTargetsFor(kind: String, all: List<WealthTarget>): List<WealthTarget> =
+    if (kind == "INCOME") all.filter { it.ref.startsWith("EXTERNAL:PF:") } else all
+
+/** A short description of where a rule's money goes, for the rule and due lists. */
+fun destinationLabel(rule: RecurringEntity, accountName: (String) -> String): String = when {
+    rule.kind == "TRANSFER" && rule.toAccountId != null ->
+        "${accountName(rule.accountId)} to ${accountName(rule.toAccountId)}"
+    rule.kind == "TRANSFER" && rule.wealthRef != null ->
+        "${accountName(rule.accountId)} to ${rule.wealthLabel ?: "wealth item"}"
+    rule.kind == "TRANSFER" -> accountName(rule.accountId)
+    rule.wealthRef != null ->
+        "${accountName(rule.accountId)} ${if (rule.kind == "INCOME") "from" else "to"} ${rule.wealthLabel ?: "wealth item"}"
+    else -> "${rule.category} · ${accountName(rule.accountId)}"
+}

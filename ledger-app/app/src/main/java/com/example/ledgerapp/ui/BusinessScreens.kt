@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import com.example.ledgerapp.assets.AssetField
 import com.example.ledgerapp.assets.parseRupees
 import com.example.ledgerapp.business.BusinessSummary
+import com.example.ledgerapp.data.AccountWithBalance
 import com.example.ledgerapp.data.BusinessEntity
 import com.example.ledgerapp.data.BusinessTransferEntity
 import com.example.ledgerapp.data.BusinessValuationEntity
@@ -104,6 +105,8 @@ fun BusinessScreen(
     valuations: List<BusinessValuationEntity>,
     onAddTransfer: () -> Unit,
     onAddValuation: () -> Unit,
+    accounts: List<AccountWithBalance>,
+    onLinkTransfer: (BusinessTransferEntity, String) -> Unit,
     onBack: () -> Unit,
 ) {
     Column(
@@ -142,6 +145,15 @@ fun BusinessScreen(
                 }
             }
         }
+        transfers.filter { it.paidFromAccountId == null }.forEach { t ->
+            Text("${t.toName} · ${t.transferDate}", fontWeight = FontWeight.SemiBold)
+            PaidFromSection(
+                cost = t.amountMinor,
+                paidFromName = null,
+                accounts = accounts,
+                onLink = { accountId -> onLinkTransfer(t, accountId) },
+            )
+        }
         if (valuations.isNotEmpty()) {
             Text("Valuations", fontWeight = FontWeight.SemiBold)
             AppCard {
@@ -164,19 +176,25 @@ fun BusinessScreen(
 }
 
 @Composable
-fun TransferFormScreen(onBack: () -> Unit, onSave: (Map<String, String>) -> Unit) {
+fun TransferFormScreen(
+    accounts: List<AccountWithBalance>,
+    onBack: () -> Unit,
+    onSave: (Map<String, String>) -> Unit,
+) {
     SimpleForm(
         title = "Transfer to business",
         fields = TRANSFER_FIELDS,
         onBack = onBack,
         validate = { v ->
             when {
+                v["accountId"].isNullOrBlank() -> "Choose the account the money leaves."
                 v["to"].orEmpty().isBlank() -> "Enter where the money went."
                 parseRupees(v["amount"]) <= 0L -> "Enter the amount."
                 else -> null
             }
         },
         onSave = onSave,
+        accounts = accounts,
     )
 }
 

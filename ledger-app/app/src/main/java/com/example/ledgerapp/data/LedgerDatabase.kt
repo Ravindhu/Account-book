@@ -251,6 +251,8 @@ data class BusinessTransferEntity(
     val transferDate: String,
     val createdAt: Long,
     val businessId: String? = null,
+    /** The account the money left, or null for transfers made before that was recorded. */
+    val paidFromAccountId: String? = null,
 )
 
 @Entity(tableName = "business_valuations")
@@ -308,6 +310,12 @@ data class RecurringEntity(
     val createdAt: Long,
     /** Notes copied onto each entry this rule posts. */
     @ColumnInfo(defaultValue = "") val notes: String = "",
+    /** For transfers to an account: the account the money goes to. */
+    val toAccountId: String? = null,
+    /** For wealth entries: the ledger reference of the PF account or business. */
+    val wealthRef: String? = null,
+    /** The wealth item's name when the rule was saved. */
+    val wealthLabel: String? = null,
 )
 
 @Entity(tableName = "budgets")
@@ -530,6 +538,82 @@ abstract class AccountDao {
         insertTransaction(transaction)
         insertPostings(postings)
         setInventoryPaidFrom(itemId, accountId)
+    }
+
+    @Insert
+    protected abstract suspend fun insertBusinessTransferRow(transfer: BusinessTransferEntity)
+
+    @Query("SELECT paidFromAccountId FROM business_transfers WHERE id = :transferId")
+    protected abstract suspend fun businessTransferPaidFromOf(transferId: String): String?
+
+    @Query("UPDATE business_transfers SET paidFromAccountId = :accountId WHERE id = :transferId")
+    protected abstract suspend fun setBusinessTransferPaidFrom(transferId: String, accountId: String)
+
+    /** Sends money from an account into a business. The money leaves that account and the transfer counts toward the business. */
+    @Transaction
+    open suspend fun recordBusinessTransfer(
+        transfer: BusinessTransferEntity,
+        transaction: LedgerTransactionEntity,
+        postings: List<PostingEntity>,
+    ) {
+        require(transaction.kind == "WEALTH_PURCHASE")
+        require(postings.all { it.transactionId == transaction.id })
+        require(transfer.paidFromAccountId != null)
+        insertTransaction(transaction)
+        insertPostings(postings)
+        insertBusinessTransferRow(transfer)
+    }
+
+    /** Records the paying account for a transfer made before that was kept. The money leaves that account now. */
+    @Transaction
+    open suspend fun linkBusinessTransfer(
+        transferId: String,
+        accountId: String,
+        transaction: LedgerTransactionEntity,
+        postings: List<PostingEntity>,
+    ) {
+        require(transaction.kind == "WEALTH_PURCHASE")
+        require(postings.all { it.transactionId == transaction.id })
+        require(businessTransferPaidFromOf(transferId) == null)
+        insertTransaction(transaction)
+        insertPostings(postings)
+        setBusinessTransferPaidFrom(transferId, accountId)
+    }
+
+    /** Moves money from one account to another. Both balances move; net worth does not change. */
+    @Transaction
+    open suspend fun recordAccountTransfer(
+        transaction: LedgerTransactionEntity,
+        postings: List<PostingEntity>,
+    ) {
+        require(transaction.kind == "TRANSFER")
+        require(postings.size == 2 && postings.all { it.transactionId == transaction.id })
+        require(postings.all { it.accountRef.startsWith("ACCOUNT:") })
+        require(postings.map { it.side }.toSet() == setOf("DEBIT", "CREDIT"))
+        require(postings[0].accountRef != postings[1].accountRef)
+        require(postings[0].amountMinor > 0L && postings[1].amountMinor == postings[0].amountMinor)
+        insertTransaction(transaction)
+        insertPostings(postings)
+    }
+
+    @Insert
+    protected abstract suspend fun insertPledgeRow(pledge: PledgeEntity)
+
+    /**
+     * Books a loan taken against an item: the loan money goes into the chosen account and the loan is
+     * recorded as owed. Repayments are still recorded as pledge payments.
+     */
+    @Transaction
+    open suspend fun recordInventoryPledge(
+        pledge: PledgeEntity,
+        transaction: LedgerTransactionEntity,
+        postings: List<PostingEntity>,
+    ) {
+        require(transaction.kind == "PLEDGE_LOAN")
+        require(postings.all { it.transactionId == transaction.id })
+        insertTransaction(transaction)
+        insertPostings(postings)
+        insertPledgeRow(pledge)
     }
 
     @Insert
@@ -1426,7 +1510,7 @@ abstract class CustomCategoryDao {
         SubCategoryEntity::class,
         PledgePaymentEntity::class,
     ],
-    version = 23,
+    version = 25,
     exportSchema = false,
 )
 abstract class LedgerDatabase : RoomDatabase() {
@@ -1480,7 +1564,7 @@ abstract class LedgerDatabase : RoomDatabase() {
                         seedDefaultSubCategories(db)
                     }
                 })
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25)
                 .build()
         }
     }
@@ -1577,6 +1661,20 @@ val MIGRATION_21_22 = object : Migration(21, 22) {
 val MIGRATION_22_23 = object : Migration(22, 23) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL("ALTER TABLE `inventory` ADD COLUMN `paidFromAccountId` TEXT")
+    }
+}
+
+val MIGRATION_23_24 = object : Migration(23, 24) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `business_transfers` ADD COLUMN `paidFromAccountId` TEXT")
+    }
+}
+
+val MIGRATION_24_25 = object : Migration(24, 25) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `recurring_entries` ADD COLUMN `toAccountId` TEXT")
+        db.execSQL("ALTER TABLE `recurring_entries` ADD COLUMN `wealthRef` TEXT")
+        db.execSQL("ALTER TABLE `recurring_entries` ADD COLUMN `wealthLabel` TEXT")
     }
 }
 

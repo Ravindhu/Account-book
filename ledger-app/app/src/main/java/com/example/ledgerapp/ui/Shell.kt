@@ -38,6 +38,7 @@ import com.example.ledgerapp.data.BusinessTransferEntity
 import com.example.ledgerapp.data.BusinessValuationEntity
 import com.example.ledgerapp.business.summarizeBusiness
 import com.example.ledgerapp.data.RecurringEntity
+import com.example.ledgerapp.recurring.WealthTarget
 import com.example.ledgerapp.recurring.DueItem
 import com.example.ledgerapp.recurring.RecurringDraft
 import com.example.ledgerapp.recurring.dueItems
@@ -205,6 +206,7 @@ fun AppShell(
     bizTransfers: List<BusinessTransferEntity>,
     bizValuations: List<BusinessValuationEntity>,
     onSaveTransfer: (Map<String, String>) -> Unit,
+    onLinkBusinessTransfer: (BusinessTransferEntity, String) -> Unit,
     onSaveValuation: (Map<String, String>) -> Unit,
     recurring: List<RecurringEntity>,
     onSaveRecurring: (RecurringDraft) -> Unit,
@@ -475,6 +477,7 @@ fun AppShell(
                     onBack = { route = Route.Tabs },
                 )
                 Route.PledgeNew -> PledgeFormScreen(
+                    accounts = accounts,
                     items = inventory.filter { item -> pledges.none { it.itemId == item.id } },
                     onBack = { route = Route.Pledges },
                     onSave = { lender, values ->
@@ -665,11 +668,14 @@ fun AppShell(
                             valuations = valuations,
                             onAddTransfer = { route = Route.BusinessTransferNew(business.id) },
                             onAddValuation = { route = Route.BusinessValuationNew(business.id) },
+                            accounts = accounts,
+                            onLinkTransfer = onLinkBusinessTransfer,
                             onBack = { route = Route.Business },
                         )
                     }
                 }
                 is Route.BusinessTransferNew -> TransferFormScreen(
+                    accounts = accounts,
                     onBack = { route = Route.BusinessDetail(current.businessId) },
                     onSave = { values ->
                         onSaveTransfer(values + ("businessId" to current.businessId))
@@ -727,6 +733,8 @@ fun AppShell(
                 Route.RecurringNew -> RecurringFormScreen(
                     accounts = accounts,
                     subCategories = subCategories,
+                    wealthTargets = pfAccounts.map { WealthTarget("EXTERNAL:PF:${it.id}", "PF · ${it.kind}") } +
+                        businesses.map { WealthTarget("EXTERNAL:BUSINESS:${it.id}", it.name) },
                     onBack = { route = Route.Recurring },
                     onSave = { draft ->
                         onSaveRecurring(draft)

@@ -303,6 +303,7 @@ fun PledgesScreen(
 @Composable
 fun PledgeFormScreen(
     items: List<InventoryEntity>,
+    accounts: List<AccountWithBalance>,
     onBack: () -> Unit,
     onSave: (lender: String, values: Map<String, String>) -> Unit,
 ) {
@@ -313,6 +314,9 @@ fun PledgeFormScreen(
     val selectedItem = itemRows.firstOrNull { it.id == values["item"] }
     val loan = parseRupees(values["loan"])
     val ltv = selectedItem?.value?.takeIf { it > 0 }?.let { loan * 100.0 / it }
+    val liquidAccounts = accounts.filter {
+        it.account.type != AccountType.SECURITY_DEPOSIT.name && it.account.type != AccountType.DEMAT_CASH.name
+    }
 
     Column(
         modifier = Modifier
@@ -353,6 +357,13 @@ fun PledgeFormScreen(
                 values["rate"] = it
             }
             Spacer(Modifier.height(10.dp))
+            Text("Loan money goes into", fontWeight = FontWeight.SemiBold)
+            if (liquidAccounts.isEmpty()) MutedText("Add a bank or cash account first.")
+            AccountChoice(accounts = liquidAccounts, selectedId = values["accountId"].orEmpty()) {
+                values["accountId"] = it
+                error = null
+            }
+            Spacer(Modifier.height(10.dp))
             AssetFieldInput(FormField(FieldKind.DATE, "Start date"), values["start"].orEmpty()) { values["start"] = it }
             Spacer(Modifier.height(10.dp))
             AssetFieldInput(FormField(FieldKind.DATE, "Due date"), values["due"].orEmpty()) { values["due"] = it }
@@ -372,6 +383,7 @@ fun PledgeFormScreen(
                 error = when {
                     values["item"].isNullOrBlank() -> "Choose the item pledged."
                     lender.isEmpty() -> "Enter the lender."
+                    values["accountId"].isNullOrBlank() -> "Choose the account the loan money goes into."
                     loan <= 0L -> "Enter the loan amount."
                     else -> null
                 }

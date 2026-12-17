@@ -344,6 +344,7 @@ class MainActivity : FragmentActivity() {
                     bizTransfers = bizTransfers,
                     bizValuations = bizValuations,
                     onSaveTransfer = ::saveTransfer,
+                    onLinkBusinessTransfer = ::linkBusinessTransfer,
                     onSaveValuation = ::saveValuation,
                     recurring = recurring,
                     onSaveRecurring = ::saveRecurring,
@@ -686,17 +687,35 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    /**
+     * Books a loan taken against an item. The loan money goes into the chosen account, and the loan
+     * is recorded as owed. Net worth still counts what is owed through the pledge's payments.
+     */
     private fun savePledge(lender: String, values: Map<String, String>) {
+        val accountId = values["accountId"].orEmpty()
+        val loanMinor = parseRupees(values["loan"])
+        if (accountId.isBlank()) {
+            Toast.makeText(this, "Choose the account the loan money goes into.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val pledgeId = UUID.randomUUID().toString()
+        val transactionId = UUID.randomUUID().toString()
+        val startDate = runCatching { LocalDate.parse(values["start"].orEmpty()) }.getOrElse { LocalDate.now() }
         lifecycleScope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    database.pledgeDao().insert(
-                        PledgeEntity(
-                            id = UUID.randomUUID().toString(),
+                    database.accountDao().recordInventoryPledge(
+                        pledge = PledgeEntity(
+                            id = pledgeId,
                             lender = lender,
                             itemId = values["item"].orEmpty(),
                             fieldsJson = encodeFields(values),
                             createdAt = System.currentTimeMillis(),
+                        ),
+                        transaction = pledgeTransaction(transactionId, startDate, "Loan against item: $lender", "PLEDGE_LOAN"),
+                        postings = listOf(
+                            pledgePosting(transactionId, "ACCOUNT:$accountId", "DEBIT", loanMinor),
+                            pledgePosting(transactionId, "EXTERNAL:LIABILITY:$pledgeId", "CREDIT", loanMinor),
                         ),
                     )
                 }
@@ -704,6 +723,9 @@ class MainActivity : FragmentActivity() {
             } catch (error: SQLException) {
                 Log.e(TAG, "Could not save pledge", error)
                 Toast.makeText(this@MainActivity, "The pledge could not be saved. Check device storage.", Toast.LENGTH_LONG).show()
+            } catch (error: IllegalArgumentException) {
+                Log.e(TAG, "Pledge was rejected", error)
+                Toast.makeText(this@MainActivity, "The pledge could not be saved.", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -1639,25 +1661,85 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    /** The postings for money sent from an account into a business. */
+    private fun businessTransferPostings(
+        transactionId: String,
+        businessId: String,
+        accountId: String,
+        amountMinor: Long,
+    ): List<PostingEntity> = listOf(
+        pledgePosting(transactionId, "EXTERNAL:BUSINESS:$businessId", "DEBIT", amountMinor),
+        pledgePosting(transactionId, "ACCOUNT:$accountId", "CREDIT", amountMinor),
+    )
+
     private fun saveTransfer(values: Map<String, String>) {
+        val accountId = values["accountId"].orEmpty()
+        val businessId = values["businessId"].orEmpty()
+        val amountMinor = parseRupees(values["amount"])
+        if (accountId.isBlank() || businessId.isBlank() || amountMinor <= 0L) {
+            Toast.makeText(this, "Choose the account and enter the amount.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val to = values["to"].orEmpty().trim()
+        val transferDate = values["date"].orEmpty().ifBlank { LocalDate.now().toString() }
+        val date = runCatching { LocalDate.parse(transferDate) }.getOrElse { LocalDate.now() }
+        val transferId = UUID.randomUUID().toString()
+        val transactionId = UUID.randomUUID().toString()
         lifecycleScope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    database.businessDao().insertTransfer(
-                        BusinessTransferEntity(
-                            id = UUID.randomUUID().toString(),
-                            toName = values["to"].orEmpty().trim(),
-                            amountMinor = parseRupees(values["amount"]),
-                            transferDate = values["date"].orEmpty().ifBlank { LocalDate.now().toString() },
+                    database.accountDao().recordBusinessTransfer(
+                        transfer = BusinessTransferEntity(
+                            id = transferId,
+                            toName = to,
+                            amountMinor = amountMinor,
+                            transferDate = date.toString(),
                             createdAt = System.currentTimeMillis(),
-                            businessId = values["businessId"],
+                            businessId = businessId,
+                            paidFromAccountId = accountId,
                         ),
+                        transaction = pledgeTransaction(transactionId, date, "Sent to business: $to", "WEALTH_PURCHASE"),
+                        postings = businessTransferPostings(transactionId, businessId, accountId, amountMinor),
                     )
                 }
                 loadAccounts()
             } catch (error: SQLException) {
                 Log.e(TAG, "Could not save business transfer", error)
                 Toast.makeText(this@MainActivity, "The transfer could not be saved.", Toast.LENGTH_LONG).show()
+            } catch (error: IllegalArgumentException) {
+                Log.e(TAG, "Business transfer was rejected", error)
+                Toast.makeText(this@MainActivity, "The transfer could not be saved.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** Records the paying account for a business transfer made before that was kept. The money leaves that account now. */
+    private fun linkBusinessTransfer(transfer: BusinessTransferEntity, accountId: String) {
+        if (accountId.isBlank()) {
+            Toast.makeText(this, "Choose the account the money left.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val date = runCatching { LocalDate.parse(transfer.transferDate) }.getOrElse { LocalDate.now() }
+        val businessId = transfer.businessId ?: "default"
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val transactionId = UUID.randomUUID().toString()
+                    database.accountDao().linkBusinessTransfer(
+                        transferId = transfer.id,
+                        accountId = accountId,
+                        transaction = pledgeTransaction(transactionId, date, "Sent to business: ${transfer.toName}", "WEALTH_PURCHASE"),
+                        postings = businessTransferPostings(transactionId, businessId, accountId, transfer.amountMinor),
+                    )
+                }
+                loadAccounts()
+                Toast.makeText(this@MainActivity, "Paying account recorded.", Toast.LENGTH_SHORT).show()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not link business transfer", error)
+                Toast.makeText(this@MainActivity, "The paying account could not be recorded.", Toast.LENGTH_LONG).show()
+            } catch (error: IllegalArgumentException) {
+                Log.e(TAG, "Business transfer already linked", error)
+                Toast.makeText(this@MainActivity, "This transfer already has a paying account.", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -1872,6 +1954,9 @@ class MainActivity : FragmentActivity() {
                             lastPostedDate = null,
                             createdAt = System.currentTimeMillis(),
                             notes = draft.notes.trim(),
+                            toAccountId = draft.toAccountId,
+                            wealthRef = draft.wealthRef,
+                            wealthLabel = draft.wealthLabel,
                         ),
                     )
                 }
@@ -1883,47 +1968,100 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    /** Posts one confirmed due date as a normal entry, then marks that date as confirmed. */
+    /**
+     * Posts one confirmed due date, then marks that date as confirmed. Ordinary entries post to their
+     * category. Transfers and wealth entries post through the same routes as the manual screens.
+     */
     private fun confirmRecurring(item: DueItem) {
+        val rule = item.rule
+        val wealthRef = rule.wealthRef
+        val pf = wealthRef?.takeIf { it.startsWith("EXTERNAL:PF:") }
+            ?.let { ref -> pfAccounts.firstOrNull { "EXTERNAL:PF:${it.id}" == ref } }
         lifecycleScope.launch {
             try {
-                val rule = item.rule
                 withContext(Dispatchers.IO) {
                     val transactionId = UUID.randomUUID().toString()
-                    val isIncome = rule.kind == "INCOME"
-                    database.accountDao().addIncomeOrExpense(
-                        transaction = LedgerTransactionEntity(
-                            id = transactionId,
-                            date = item.date.toString(),
-                            description = rule.name,
-                            kind = rule.kind,
-                            createdAt = System.currentTimeMillis(),
-                            fxRate = null,
-                            fieldsJson = if (rule.notes.isBlank()) null else JSONObject()
-                                .put("values", JSONArray())
-                                .put("notes", rule.notes)
-                                .toString(),
-                        ),
-                        postings = listOf(
-                            PostingEntity(
-                                id = UUID.randomUUID().toString(),
-                                transactionId = transactionId,
-                                accountRef = "ACCOUNT:${rule.accountId}",
-                                side = if (isIncome) "DEBIT" else "CREDIT",
-                                amountMinor = rule.amountMinor,
-                                currency = "INR",
-                            ),
-                            PostingEntity(
-                                id = UUID.randomUUID().toString(),
-                                transactionId = transactionId,
-                                accountRef = CATEGORY_REF_PREFIX + rule.category,
-                                side = if (isIncome) "CREDIT" else "DEBIT",
-                                amountMinor = rule.amountMinor,
-                                currency = "INR",
-                            ),
-                        ),
-                    )
-                    database.recurringDao().setLastPosted(rule.id, item.date.toString())
+                    val date = item.date
+                    val amount = rule.amountMinor
+                    when {
+                        rule.kind == "TRANSFER" && wealthRef == null -> {
+                            val toAccount = requireNotNull(rule.toAccountId) { "Choose the account the money goes to." }
+                            database.accountDao().recordAccountTransfer(
+                                transaction = pledgeTransaction(transactionId, date, rule.name, "TRANSFER"),
+                                postings = listOf(
+                                    pledgePosting(transactionId, "ACCOUNT:${rule.accountId}", "CREDIT", amount),
+                                    pledgePosting(transactionId, "ACCOUNT:$toAccount", "DEBIT", amount),
+                                ),
+                            )
+                        }
+                        wealthRef != null && wealthRef.startsWith("EXTERNAL:BUSINESS:") -> {
+                            if (rule.kind == "INCOME") throw IllegalArgumentException("Money cannot come back out of a business here.")
+                            val businessId = wealthRef.removePrefix("EXTERNAL:BUSINESS:")
+                            database.accountDao().recordBusinessTransfer(
+                                transfer = BusinessTransferEntity(
+                                    id = UUID.randomUUID().toString(),
+                                    toName = rule.name,
+                                    amountMinor = amount,
+                                    transferDate = date.toString(),
+                                    createdAt = System.currentTimeMillis(),
+                                    businessId = businessId,
+                                    paidFromAccountId = rule.accountId,
+                                ),
+                                transaction = pledgeTransaction(transactionId, date, rule.name, "WEALTH_PURCHASE"),
+                                postings = businessTransferPostings(transactionId, businessId, rule.accountId, amount),
+                            )
+                        }
+                        pf != null -> {
+                            val withdraw = rule.kind == "INCOME"
+                            if (withdraw && amount > pf.balanceMinor) throw IllegalArgumentException("Withdrawal is more than the PF balance.")
+                            val newBalance = if (withdraw) pf.balanceMinor - amount else pf.balanceMinor + amount
+                            database.accountDao().recordPfMovement(
+                                pf = pf.copy(balanceMinor = newBalance),
+                                transaction = pledgeTransaction(transactionId, date, rule.name, "WEALTH_TRANSFER"),
+                                postings = listOf(
+                                    pledgePosting(transactionId, "ACCOUNT:${rule.accountId}", if (withdraw) "DEBIT" else "CREDIT", amount),
+                                    pledgePosting(transactionId, "EXTERNAL:PF:${pf.id}", if (withdraw) "CREDIT" else "DEBIT", amount),
+                                ),
+                            )
+                        }
+                        wealthRef != null -> throw IllegalArgumentException("This wealth item cannot take recurring entries yet.")
+                        else -> {
+                            val isIncome = rule.kind == "INCOME"
+                            database.accountDao().addIncomeOrExpense(
+                                transaction = LedgerTransactionEntity(
+                                    id = transactionId,
+                                    date = date.toString(),
+                                    description = rule.name,
+                                    kind = rule.kind,
+                                    createdAt = System.currentTimeMillis(),
+                                    fxRate = null,
+                                    fieldsJson = if (rule.notes.isBlank()) null else JSONObject()
+                                        .put("values", JSONArray())
+                                        .put("notes", rule.notes)
+                                        .toString(),
+                                ),
+                                postings = listOf(
+                                    PostingEntity(
+                                        id = UUID.randomUUID().toString(),
+                                        transactionId = transactionId,
+                                        accountRef = "ACCOUNT:${rule.accountId}",
+                                        side = if (isIncome) "DEBIT" else "CREDIT",
+                                        amountMinor = amount,
+                                        currency = "INR",
+                                    ),
+                                    PostingEntity(
+                                        id = UUID.randomUUID().toString(),
+                                        transactionId = transactionId,
+                                        accountRef = CATEGORY_REF_PREFIX + rule.category,
+                                        side = if (isIncome) "CREDIT" else "DEBIT",
+                                        amountMinor = amount,
+                                        currency = "INR",
+                                    ),
+                                ),
+                            )
+                        }
+                    }
+                    database.recurringDao().setLastPosted(rule.id, date.toString())
                 }
                 loadAccounts()
                 Toast.makeText(this@MainActivity, "Entry posted.", Toast.LENGTH_SHORT).show()
@@ -2827,6 +2965,7 @@ private fun AccountBookScreen(
     bizTransfers: List<BusinessTransferEntity>,
     bizValuations: List<BusinessValuationEntity>,
     onSaveTransfer: (Map<String, String>) -> Unit,
+    onLinkBusinessTransfer: (BusinessTransferEntity, String) -> Unit,
     onSaveValuation: (Map<String, String>) -> Unit,
     recurring: List<RecurringEntity>,
     onSaveRecurring: (RecurringDraft) -> Unit,
@@ -2907,6 +3046,7 @@ private fun AccountBookScreen(
             bizTransfers = bizTransfers,
             bizValuations = bizValuations,
             onSaveTransfer = onSaveTransfer,
+            onLinkBusinessTransfer = onLinkBusinessTransfer,
             onSaveValuation = onSaveValuation,
             recurring = recurring,
             onSaveRecurring = onSaveRecurring,
