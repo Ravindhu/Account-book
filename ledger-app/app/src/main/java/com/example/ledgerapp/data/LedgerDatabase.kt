@@ -369,6 +369,18 @@ data class EntryRow(
     val fieldsJson: String? = null,
 )
 
+/** One posting of a transaction that touches an account, for the account's transaction list. */
+data class AccountTxnRow(
+    val id: String,
+    val date: String,
+    val description: String,
+    val kind: String,
+    /** DEBIT raises the account balance, CREDIT lowers it. */
+    val side: String,
+    val amountMinor: Long,
+    val currency: String,
+)
+
 data class FxPostingRow(
     val accountRef: String,
     val side: String,
@@ -427,6 +439,19 @@ abstract class AccountDao {
             "AND transactionId IN (SELECT transactionId FROM postings WHERE accountRef = 'EXTERNAL:OPENING_BALANCE')",
     )
     protected abstract suspend fun openingTransactionIdsOf(accountId: String): List<String>
+
+    @Query(
+        """
+        SELECT ledger_transactions.id AS id, ledger_transactions.date AS date,
+            ledger_transactions.description AS description, ledger_transactions.kind AS kind,
+            postings.side AS side, postings.amountMinor AS amountMinor, postings.currency AS currency
+        FROM postings
+        INNER JOIN ledger_transactions ON ledger_transactions.id = postings.transactionId
+        WHERE postings.accountRef = 'ACCOUNT:' || :accountId
+        ORDER BY ledger_transactions.date DESC, ledger_transactions.createdAt DESC
+        """,
+    )
+    abstract suspend fun getAccountTransactions(accountId: String): List<AccountTxnRow>
 
     @Query("DELETE FROM accounts WHERE id = :accountId")
     protected abstract suspend fun deleteAccountRow(accountId: String)

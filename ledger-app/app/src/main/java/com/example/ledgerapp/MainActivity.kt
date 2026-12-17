@@ -1,5 +1,8 @@
 package com.example.ledgerapp
 
+import com.example.ledgerapp.data.AccountTxnRow
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
 import com.example.ledgerapp.ui.ItemActionsDialog
 import androidx.compose.foundation.combinedClickable
 import com.example.ledgerapp.networth.NetWorthModules
@@ -361,6 +364,7 @@ class MainActivity : FragmentActivity() {
                     onSaveAccount = ::saveAccount,
                     onUpdateAccount = ::updateAccount,
                     onDeleteAccount = ::deleteAccount,
+                    loadAccountTransactions = ::loadAccountTransactions,
                     onPostBalanceAdjustment = ::postBalanceAdjustment,
                     onLockChoice = ::setFingerprintLock,
                     onSaveCategoryEntry = ::saveCategoryEntry,
@@ -861,6 +865,10 @@ class MainActivity : FragmentActivity() {
             }
         }
     }
+
+    /** Every transaction that touches one account, newest first. */
+    private suspend fun loadAccountTransactions(accountId: String): List<AccountTxnRow> =
+        withContext(Dispatchers.IO) { database.accountDao().getAccountTransactions(accountId) }
 
     /** Deletes an entry and its photos. */
     private fun deleteEntry(entry: EntryRow) {
@@ -2274,6 +2282,7 @@ private fun AccountBookScreen(
     onSaveAccount: (String, AccountType, Money, String?) -> Unit,
     onUpdateAccount: (AccountEntity) -> Unit,
     onDeleteAccount: (AccountWithBalance) -> Unit,
+    loadAccountTransactions: suspend (String) -> List<AccountTxnRow>,
     onPostBalanceAdjustment: (AccountWithBalance, Long) -> Unit,
     onLockChoice: (Boolean) -> Unit,
     entryAttachments: List<EntryAttachmentEntity>,
@@ -2420,6 +2429,7 @@ private fun AccountBookScreen(
                     onSaveAccount = onSaveAccount,
                     onUpdateAccount = onUpdateAccount,
                     onDeleteAccount = onDeleteAccount,
+                    loadAccountTransactions = loadAccountTransactions,
                     onPostBalanceAdjustment = onPostBalanceAdjustment,
                 )
             },
@@ -2641,12 +2651,14 @@ private fun AccountsScreen(
     onSaveAccount: (String, AccountType, Money, String?) -> Unit,
     onUpdateAccount: (AccountEntity) -> Unit,
     onDeleteAccount: (AccountWithBalance) -> Unit,
+    loadAccountTransactions: suspend (String) -> List<AccountTxnRow>,
     onPostBalanceAdjustment: (AccountWithBalance, Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var isAddingAccount by rememberSaveable { mutableStateOf(false) }
     var editingId by rememberSaveable { mutableStateOf<String?>(null) }
     var actionAccount by remember { mutableStateOf<AccountWithBalance?>(null) }
+    var viewingId by rememberSaveable { mutableStateOf<String?>(null) }
     if (isAddingAccount) {
         AccountSetupScreen(onSaveAccount = { name, type, openingBalance, fxRate ->
             onSaveAccount(name, type, openingBalance, fxRate)
@@ -2672,6 +2684,18 @@ private fun AccountsScreen(
             return
         }
         editingId = null
+    }
+    viewingId?.let { id ->
+        val row = accounts.firstOrNull { it.account.id == id }
+        if (row != null) {
+            AccountTransactionsView(
+                row = row,
+                loadTransactions = loadAccountTransactions,
+                onBack = { viewingId = null },
+            )
+            return
+        }
+        viewingId = null
     }
     actionAccount?.let { row ->
         ItemActionsDialog(
@@ -2710,7 +2734,7 @@ private fun AccountsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .combinedClickable(
-                                onClick = { editingId = row.account.id },
+                                onClick = { viewingId = row.account.id },
                                 onLongClick = { actionAccount = row },
                             )
                             .padding(16.dp),
@@ -2871,4 +2895,60 @@ private fun parseRupeesToMinor(text: String): Long? {
 private fun formatMinorUnits(minor: Long): String {
     val value = BigDecimal.valueOf(minor, 2).setScale(2)
     return "%,.2f".format(java.util.Locale("en", "IN"), value)
+}
+
+/** The transactions that touch one account, newest first. A long press on the account list opens Edit or Delete instead. */
+@androidx.compose.runtime.Composable
+private fun AccountTransactionsView(
+    row: AccountWithBalance,
+    loadTransactions: suspend (String) -> List<AccountTxnRow>,
+    onBack: () -> Unit,
+) {
+    var transactions by remember(row.account.id) { mutableStateOf<List<AccountTxnRow>?>(null) }
+    LaunchedEffect(row.account.id, row.balanceMinor) {
+        transactions = loadTransactions(row.account.id)
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 24.dp, vertical = 32.dp),
+    ) {
+        TextButton(onClick = onBack) { Text("Back to accounts") }
+        Text(row.account.name, style = MaterialTheme.typography.headlineMedium)
+        Text(
+            "Balance ${row.account.currency} ${formatMinorUnits(row.balanceMinor)}",
+            modifier = Modifier.padding(top = 6.dp, bottom = 20.dp),
+            style = MaterialTheme.typography.bodyLarge,
+        )
+        val list = transactions
+        when {
+            list == null -> Text("Loading transactions…")
+            list.isEmpty() -> Text("No transactions in this account yet.")
+            else -> LazyColumn(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                items(list) { txn ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(txn.description, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+                            Text(
+                                txn.date + " · " + txn.kind.lowercase().replaceFirstChar { it.uppercase() },
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                        Text(
+                            (if (txn.side == "DEBIT") "+" else "−") + txn.currency + " " + formatMinorUnits(txn.amountMinor),
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
