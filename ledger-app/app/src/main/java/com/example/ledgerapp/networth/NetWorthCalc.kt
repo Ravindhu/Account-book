@@ -152,7 +152,7 @@ fun netWorthReport(
         module(NetWorthModules.INVENTORY, "Gold, property and other items", "Assets", inventoryRaw),
         module(NetWorthModules.BUSINESS, "Businesses", "Business", businessRaw),
         module(NetWorthModules.BORROWERS, "Money lent less money borrowed", "Lending", lent - owed),
-        module(NetWorthModules.CHITS, "Chit funds (paid in, less prize)", "Investments", input.chitLedgerMinor),
+        module(NetWorthModules.CHITS, "Chit funds (paid in, less prize, or current value)", "Investments", input.chitLedgerMinor),
         module(NetWorthModules.PLEDGES, "Pledge loans outstanding", "Liabilities", -(pledgeOwed + assetPledgeOwed)),
     )
     val netWorth = modules.filter { it.included }.sumOf { it.valueMinor }

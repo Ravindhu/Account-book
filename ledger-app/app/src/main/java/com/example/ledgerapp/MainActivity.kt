@@ -337,6 +337,7 @@ class MainActivity : FragmentActivity() {
                     onSetChitInstalment = ::setChitInstalment,
                     onMarkChitPaid = ::markChitPaid,
                     onRecordPrize = ::recordChitPrize,
+                    onSetChitValue = ::setChitValue,
                     pfAccounts = pfAccounts,
                     onSavePf = ::savePf,
                     onAdjustPf = ::adjustPf,
@@ -1543,6 +1544,31 @@ class MainActivity : FragmentActivity() {
     )
 
     /** Records the prize. Only the change from the prize already recorded is posted, through the chosen account. */
+    /** Sets the optional current value of a chit (surrender or resale). A blank entry clears it. */
+    private fun setChitValue(chitId: String, text: String) {
+        val chit = chits.firstOrNull { it.id == chitId } ?: return
+        val trimmed = text.replace(",", "").trim()
+        val value = when {
+            trimmed.isEmpty() -> null
+            trimmed.toBigDecimalOrNull()?.signum()?.let { it >= 0 } == true -> parseRupees(text)
+            else -> {
+                Toast.makeText(this, "Enter the value as a number, for example 85000.", Toast.LENGTH_SHORT).show()
+                return
+            }
+        }
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    database.chitDao().update(chit.copy(currentValueMinor = value))
+                }
+                loadAccounts()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not save chit value", error)
+                Toast.makeText(this@MainActivity, "The chit value could not be saved.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     private fun recordChitPrize(id: String, values: Map<String, String>) {
         val chit = chits.firstOrNull { it.id == id } ?: return
         val prize = parseRupees(values["prize"])
@@ -2596,7 +2622,10 @@ class MainActivity : FragmentActivity() {
             val loadedAssetPledges = withContext(Dispatchers.IO) { database.accountDao().getAssetPledges() }
             assetPledges.clear()
             assetPledges.addAll(loadedAssetPledges)
-            val loadedChitLedger = withContext(Dispatchers.IO) { database.accountDao().chitLedgerTotal() }
+            val loadedChitLedger = withContext(Dispatchers.IO) {
+                val dao = database.accountDao()
+                database.chitDao().getAll().sumOf { chit -> chit.currentValueMinor ?: dao.chitLedgerOf(chit.id) }
+            }
             val loadedRepayments = withContext(Dispatchers.IO) { database.accountDao().getPledgeRepayments() }
             pledgeRepayments.clear()
             pledgeRepayments.addAll(loadedRepayments)
@@ -3090,6 +3119,7 @@ private fun AccountBookScreen(
     onSaveChit: (Map<String, String>) -> Unit,
     onMarkChitPaid: (String) -> Unit,
     onRecordPrize: (String, Map<String, String>) -> Unit,
+    onSetChitValue: (String, String) -> Unit,
     pfAccounts: List<PfEntity>,
     onSavePf: (Map<String, String>) -> Unit,
     onAdjustPf: (String, String, Boolean, String?) -> Unit,
@@ -3173,6 +3203,7 @@ private fun AccountBookScreen(
             onSaveChit = onSaveChit,
             onMarkChitPaid = onMarkChitPaid,
             onRecordPrize = onRecordPrize,
+            onSetChitValue = onSetChitValue,
             pfAccounts = pfAccounts,
             onSavePf = onSavePf,
             onAdjustPf = onAdjustPf,

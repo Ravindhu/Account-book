@@ -221,6 +221,8 @@ fun ChitDetailScreen(
     stages: List<ChitStageEntity>,
     onMarkPaid: () -> Unit,
     onRecordPrize: () -> Unit,
+    /** Saves the optional current value entered as text. A blank entry clears it. */
+    onSetCurrentValue: (String) -> Unit = {},
     onEdit: () -> Unit,
     /** Sets the amount paid for an instalment, or null to go back to the monthly amount. */
     accounts: List<AccountWithBalance> = emptyList(),
@@ -407,6 +409,41 @@ fun ChitDetailScreen(
         }
         if (chit.prize == 0L) {
             OutlinedButton(onClick = onRecordPrize, modifier = Modifier.fillMaxWidth()) { Text("Record prize won") }
+        }
+        var showValue by remember { mutableStateOf(false) }
+        var valueText by remember { mutableStateOf("") }
+        OutlinedButton(
+            onClick = {
+                valueText = chit.currentValueMinor?.let { "%.2f".format(it / 100.0) }.orEmpty()
+                showValue = true
+            },
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Set current value (optional)") }
+        if (showValue) {
+            AlertDialog(
+                onDismissRequest = { showValue = false },
+                title = { Text("Current value of this chit") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = valueText,
+                            onValueChange = { valueText = it },
+                            label = { Text("Surrender or resale value (₹)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        MutedText("Leave blank to use the amount paid in, less prize received.")
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        onSetCurrentValue(valueText)
+                        showValue = false
+                    }) { Text("Save") }
+                },
+                dismissButton = { TextButton(onClick = { showValue = false }) { Text("Cancel") } },
+            )
         }
     }
 }
