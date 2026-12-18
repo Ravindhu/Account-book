@@ -121,6 +121,8 @@ fun SimpleForm(
     initial: Map<String, String> = emptyMap(),
     /** When given, the form asks which account the money moves through and stores it as values["accountId"]. */
     accounts: List<AccountWithBalance> = emptyList(),
+    /** A short guide shown above the fields, for forms where a mistake would count money twice. */
+    note: String? = null,
 ) {
     val values = remember(title, initial) { mutableStateMapOf<String, String>().apply { putAll(initial) } }
     var error by remember { mutableStateOf<String?>(null) }
@@ -133,6 +135,9 @@ fun SimpleForm(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         ScreenHeader(title, onBack)
+        note?.let {
+            AppCard { MutedText(it) }
+        }
         AppCard {
             fields.forEach { asset ->
                 AssetFieldInput(asset.field, values[asset.key].orEmpty()) {

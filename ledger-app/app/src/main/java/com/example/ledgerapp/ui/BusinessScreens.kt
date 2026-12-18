@@ -195,6 +195,7 @@ fun TransferFormScreen(
         },
         onSave = onSave,
         accounts = accounts,
+        note = "Record the money once, here. Do not also record it as an expense, and do not add the business to Assets.",
     )
 }
 
