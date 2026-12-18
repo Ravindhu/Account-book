@@ -790,9 +790,6 @@ abstract class AccountDao {
     @Query("SELECT COALESCE(SUM(CASE WHEN side = 'DEBIT' THEN amountMinor ELSE -amountMinor END), 0) FROM postings WHERE accountRef = 'EXTERNAL:CHIT:' || :chitId")
     abstract suspend fun chitLedgerOf(chitId: String): Long
 
-    @Query("SELECT status FROM assets WHERE id = :assetId")
-    protected abstract suspend fun assetStatusOf(assetId: String): String?
-
     @Query("UPDATE assets SET status = :status, pledgedLoanId = :loanId WHERE id = :assetId")
     protected abstract suspend fun setAssetPledgeState(assetId: String, status: String, loanId: String?)
 
