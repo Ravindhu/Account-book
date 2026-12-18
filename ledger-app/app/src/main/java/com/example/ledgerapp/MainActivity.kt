@@ -664,6 +664,8 @@ class MainActivity : FragmentActivity() {
                         createdAt = System.currentTimeMillis(),
                     )
                     val cost = calcInventory(item).cost
+                    val purchaseDate = values["purchaseDate"]?.takeIf { it.isNotBlank() }
+                        ?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: LocalDate.now()
                     val linkedAccount = paidFromAccountId?.takeIf { cost > 0L }
                     if (linkedAccount == null) {
                         database.inventoryDao().insert(item)
@@ -671,7 +673,7 @@ class MainActivity : FragmentActivity() {
                         val transactionId = UUID.randomUUID().toString()
                         database.accountDao().recordInventoryPurchase(
                             item = item.copy(paidFromAccountId = linkedAccount),
-                            transaction = pledgeTransaction(transactionId, LocalDate.now(), "Bought: $name", "WEALTH_PURCHASE"),
+                            transaction = pledgeTransaction(transactionId, purchaseDate, "Bought: $name", "WEALTH_PURCHASE"),
                             postings = listOf(
                                 pledgePosting(transactionId, "EXTERNAL:ITEM:${item.id}", "DEBIT", cost),
                                 pledgePosting(transactionId, "ACCOUNT:$linkedAccount", "CREDIT", cost),
