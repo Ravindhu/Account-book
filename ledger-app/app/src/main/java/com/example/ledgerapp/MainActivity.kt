@@ -311,6 +311,7 @@ class MainActivity : FragmentActivity() {
                     assets = assets,
                     onSaveAsset = ::saveAsset,
                     onLinkAssetPurchase = ::linkAssetPurchase,
+                    onSellAsset = ::sellAsset,
                     inventory = inventory,
                     pledges = pledges,
                     pledgePayments = pledgePayments,
@@ -1233,6 +1234,51 @@ class MainActivity : FragmentActivity() {
     )
 
     /** Records the paying account for an asset added before that was kept. The money leaves the account, dated when the asset was added. */
+    /**
+     * Sells an asset that is not pledged. The price goes into the chosen account. The asset leaves the
+     * ledger at its ledger balance, and any gain or loss goes to the revaluation reserve.
+     */
+    private fun sellAsset(asset: AssetEntity, priceText: String, accountId: String) {
+        val price = parseRupees(priceText)
+        if (price <= 0L) {
+            Toast.makeText(this, "Enter the sale price.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (accountId.isBlank()) {
+            Toast.makeText(this, "Choose the account the money went into.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val ledger = database.accountDao().assetLedgerMinor(asset.id)
+                    val transactionId = UUID.randomUUID().toString()
+                    val gain = price - ledger
+                    val postings = buildList {
+                        add(pledgePosting(transactionId, "ACCOUNT:$accountId", "DEBIT", price))
+                        if (ledger > 0L) add(pledgePosting(transactionId, "EXTERNAL:ASSET:${asset.id}", "CREDIT", ledger))
+                        if (ledger < 0L) add(pledgePosting(transactionId, "EXTERNAL:ASSET:${asset.id}", "DEBIT", -ledger))
+                        if (gain > 0L) add(pledgePosting(transactionId, "EXTERNAL:REVALUATION_RESERVE", "CREDIT", gain))
+                        if (gain < 0L) add(pledgePosting(transactionId, "EXTERNAL:REVALUATION_RESERVE", "DEBIT", -gain))
+                    }
+                    database.accountDao().recordAssetSale(
+                        assetId = asset.id,
+                        transaction = pledgeTransaction(transactionId, LocalDate.now(), "Sold: ${asset.name}", "WEALTH_TRANSFER"),
+                        postings = postings,
+                    )
+                }
+                loadAccounts()
+                Toast.makeText(this@MainActivity, "Asset sold.", Toast.LENGTH_SHORT).show()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not sell asset", error)
+                Toast.makeText(this@MainActivity, "The sale could not be saved.", Toast.LENGTH_LONG).show()
+            } catch (error: IllegalArgumentException) {
+                Log.e(TAG, "Could not sell asset", error)
+                Toast.makeText(this@MainActivity, "This asset cannot be sold. Check that it is not pledged.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     private fun linkAssetPurchase(asset: AssetEntity, accountId: String) {
         lifecycleScope.launch {
             try {
@@ -2620,7 +2666,7 @@ class MainActivity : FragmentActivity() {
                 accounts = loadedAccounts,
                 foreign = foreign,
                 entries = loadedEntries,
-                assets = loadedAssets,
+                assets = loadedAssets.filter { it.status != "SOLD" },
                 inventory = loadedInventory,
                 pledges = loadedPledges,
                 pledgePayments = loadedPledgePayments,
@@ -3014,6 +3060,7 @@ private fun AccountBookScreen(
     assets: List<AssetEntity>,
     onSaveAsset: (AssetType, String, Map<String, String>, String?) -> Unit,
     onLinkAssetPurchase: (AssetEntity, String) -> Unit,
+    onSellAsset: (AssetEntity, String, String) -> Unit,
     inventory: List<InventoryEntity>,
     pledges: List<PledgeEntity>,
     pledgePayments: List<PledgePaymentEntity>,
@@ -3107,6 +3154,7 @@ private fun AccountBookScreen(
             assets = assets,
             onSaveAsset = onSaveAsset,
             onLinkAssetPurchase = onLinkAssetPurchase,
+            onSellAsset = onSellAsset,
             inventory = inventory,
             pledges = pledges,
             pledgePayments = pledgePayments,

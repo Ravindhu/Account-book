@@ -753,6 +753,29 @@ abstract class AccountDao {
         insertPostings(postings)
     }
 
+    /** Balance of an asset's ledger account: price paid plus revaluations, less any sale. */
+    @Query("SELECT COALESCE(SUM(CASE WHEN side = 'DEBIT' THEN amountMinor ELSE -amountMinor END), 0) FROM postings WHERE accountRef = 'EXTERNAL:ASSET:' || :assetId")
+    abstract suspend fun assetLedgerMinor(assetId: String): Long
+
+    @Query("SELECT status FROM assets WHERE id = :assetId")
+    protected abstract suspend fun assetStatusOf(assetId: String): String?
+
+    @Query("UPDATE assets SET status = 'SOLD' WHERE id = :assetId")
+    protected abstract suspend fun setAssetSold(assetId: String)
+
+    /** Sells an asset that is not pledged. The postings must balance. The asset is then marked SOLD. */
+    @Transaction
+    open suspend fun recordAssetSale(assetId: String, transaction: LedgerTransactionEntity, postings: List<PostingEntity>) {
+        require(transaction.kind == "WEALTH_TRANSFER")
+        require(postings.all { it.transactionId == transaction.id && it.amountMinor > 0 })
+        require(postings.count { it.accountRef.startsWith("ACCOUNT:") } == 1)
+        require(postings.sumOf { if (it.side == "DEBIT") it.amountMinor else -it.amountMinor } == 0L)
+        require(assetStatusOf(assetId) == "ACTIVE")
+        insertTransaction(transaction)
+        insertPostings(postings)
+        setAssetSold(assetId)
+    }
+
     /** Price paid, as posted when the asset was bought or linked to an account. Excludes revaluations. */
     @Query("SELECT COALESCE(SUM(CASE WHEN p.side = 'DEBIT' THEN p.amountMinor ELSE -p.amountMinor END), 0) FROM postings p JOIN ledger_transactions t ON t.id = p.transactionId WHERE p.accountRef = 'EXTERNAL:ASSET:' || :assetId AND t.kind = 'WEALTH_PURCHASE'")
     abstract suspend fun assetPurchasePostedMinor(assetId: String): Long

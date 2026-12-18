@@ -184,6 +184,7 @@ fun AppShell(
     assets: List<AssetEntity>,
     onSaveAsset: (AssetType, String, Map<String, String>, String?) -> Unit,
     onLinkAssetPurchase: (AssetEntity, String) -> Unit,
+    onSellAsset: (AssetEntity, String, String) -> Unit,
     inventory: List<InventoryEntity>,
     pledges: List<PledgeEntity>,
     pledgePayments: List<PledgePaymentEntity>,
@@ -433,6 +434,7 @@ fun AppShell(
                         accounts = accounts,
                         onPledge = { draft -> onPledgeAsset(asset, draft) },
                         onLinkPaidFrom = { accountId -> onLinkAssetPurchase(asset, accountId) },
+                        onSell = { price, accountId -> onSellAsset(asset, price, accountId) },
                         onRepay = { draft -> assetPledges.firstOrNull { it.id == asset.pledgedLoanId }?.let { onRepayPledge(it, draft) } },
                     )
                     }

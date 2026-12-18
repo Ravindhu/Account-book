@@ -304,7 +304,11 @@ fun AssetDetailScreen(
     onPledge: (AssetPledgeDraft) -> Unit = {},
     onRepay: (PledgeRepaymentDraft) -> Unit = {},
     onLinkPaidFrom: (String) -> Unit = {},
+    onSell: (String, String) -> Unit = { _, _ -> },
 ) {
+    var showSell by remember { mutableStateOf(false) }
+    var sellPrice by remember { mutableStateOf("") }
+    var sellAccountId by remember { mutableStateOf("") }
     var showLink by remember { mutableStateOf(false) }
     var linkAccountId by remember { mutableStateOf("") }
     val type = AssetType.valueOf(asset.type)
@@ -377,6 +381,49 @@ fun AssetDetailScreen(
                     enabled = (workings.value ?: 0L) > 0L,
                 ) { Text("Record paying account") }
             }
+        }
+        if (asset.status == "ACTIVE") {
+            OutlinedButton(
+                onClick = {
+                    sellPrice = ""
+                    sellAccountId = accounts.firstOrNull { it.account.type != AccountType.SECURITY_DEPOSIT.name && it.account.type != AccountType.DEMAT_CASH.name }?.account?.id ?: ""
+                    showSell = true
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Sell asset") }
+        }
+        if (asset.status == "PLEDGED") {
+            MutedText("This asset is pledged for a loan. Repay the loan to release it before selling.")
+        }
+        if (showSell) {
+            AlertDialog(
+                onDismissRequest = { showSell = false },
+                title = { Text("Sell ${asset.name}") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = sellPrice,
+                            onValueChange = { sellPrice = it },
+                            label = { Text("Sale price (₹)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        AccountChoice(
+                            accounts.filter { it.account.type != AccountType.SECURITY_DEPOSIT.name && it.account.type != AccountType.DEMAT_CASH.name },
+                            sellAccountId,
+                        ) { sellAccountId = it }
+                        MutedText("The sale price goes into the chosen account. The asset leaves your net worth.")
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        onSell(sellPrice, sellAccountId)
+                        showSell = false
+                    }) { Text("Sell") }
+                },
+                dismissButton = { TextButton(onClick = { showSell = false }) { Text("Cancel") } },
+            )
         }
         if (showLink) {
             val costNow = workings.value ?: 0L
