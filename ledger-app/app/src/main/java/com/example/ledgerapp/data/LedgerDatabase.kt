@@ -753,6 +753,10 @@ abstract class AccountDao {
         insertPostings(postings)
     }
 
+    /** Price paid, as posted when the asset was bought or linked to an account. Excludes revaluations. */
+    @Query("SELECT COALESCE(SUM(CASE WHEN p.side = 'DEBIT' THEN p.amountMinor ELSE -p.amountMinor END), 0) FROM postings p JOIN ledger_transactions t ON t.id = p.transactionId WHERE p.accountRef = 'EXTERNAL:ASSET:' || :assetId AND t.kind = 'WEALTH_PURCHASE'")
+    abstract suspend fun assetPurchasePostedMinor(assetId: String): Long
+
     /** Paid into chit funds, less prize money taken out. Used for net worth. */
     @Query("SELECT COALESCE(SUM(CASE WHEN side = 'DEBIT' THEN amountMinor ELSE -amountMinor END), 0) FROM postings WHERE accountRef LIKE 'EXTERNAL:CHIT:%'")
     abstract suspend fun chitLedgerTotal(): Long

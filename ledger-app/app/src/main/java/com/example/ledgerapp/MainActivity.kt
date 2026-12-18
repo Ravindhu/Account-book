@@ -2485,7 +2485,49 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    /**
+     * One-time fix for assets bought before the price-paid rule: they were posted at current value.
+     * Re-posts the difference to the price paid, through the same paying account.
+     */
+    private suspend fun fixAssetCostOnce() {
+        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        val key = "asset_cost_fix_v1"
+        if (prefs.getBoolean(key, false)) return
+        try {
+            withContext(Dispatchers.IO) {
+                database.assetDao().getAll().forEach { asset ->
+                    val account = asset.paidFromAccountId ?: return@forEach
+                    val cost = assetCostBasis(AssetType.valueOf(asset.type), decodeAssetFields(asset.fieldsJson))
+                    val posted = database.accountDao().assetPurchasePostedMinor(asset.id)
+                    val diff = cost - posted
+                    if (cost <= 0L || posted <= 0L || diff == 0L) return@forEach
+                    val transactionId = UUID.randomUUID().toString()
+                    val accountSide = if (diff > 0L) "CREDIT" else "DEBIT"
+                    val assetSide = if (diff > 0L) "DEBIT" else "CREDIT"
+                    database.accountDao().recordWealthTransfer(
+                        transaction = pledgeTransaction(
+                            transactionId,
+                            LocalDate.now(),
+                            "Correction: ${asset.name} at price paid",
+                            "WEALTH_TRANSFER",
+                        ),
+                        postings = listOf(
+                            pledgePosting(transactionId, "EXTERNAL:ASSET:${asset.id}", assetSide, kotlin.math.abs(diff)),
+                            pledgePosting(transactionId, "ACCOUNT:$account", accountSide, kotlin.math.abs(diff)),
+                        ),
+                    )
+                }
+            }
+            prefs.edit().putBoolean(key, true).apply()
+        } catch (error: SQLException) {
+            Log.e(TAG, "Could not correct asset purchases", error)
+        } catch (error: IllegalArgumentException) {
+            Log.e(TAG, "Could not correct asset purchases", error)
+        }
+    }
+
     private suspend fun loadAccounts() {
+        fixAssetCostOnce()
         try {
             val (loadedAccounts, loadedEntries, foreign) = withContext(Dispatchers.IO) {
                 val dao = database.accountDao()
