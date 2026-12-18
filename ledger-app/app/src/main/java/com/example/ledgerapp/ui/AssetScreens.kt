@@ -161,6 +161,7 @@ fun AssetFormScreen(
     val values = remember(type) { mutableStateMapOf<String, String>() }
     var error by remember { mutableStateOf<String?>(null) }
     var paidFromId by remember(type) { mutableStateOf("") }
+    var chitAcknowledged by remember(type) { mutableStateOf(false) }
     val cost = assetCostBasis(type, values.toMap())
     val liquidAccounts = accounts.filter {
         it.account.type != AccountType.SECURITY_DEPOSIT.name && it.account.type != AccountType.DEMAT_CASH.name
@@ -174,6 +175,22 @@ fun AssetFormScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         ScreenHeader("New ${type.label.lowercase()}", onBack)
+        if (type == AssetType.CHIT) {
+            AppCard {
+                Text("Chit funds go in Wealth → Chits, not here", fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(6.dp))
+                MutedText(
+                    "Saving a chit here counts it twice: once as this asset, and again through its " +
+                        "instalments and prize in the Chits section. To record it correctly:"
+                )
+                Spacer(Modifier.height(6.dp))
+                MutedText("1. Open Wealth → Chits and open this chit.")
+                MutedText("2. Record each instalment you pay, with the account you paid from.")
+                MutedText("3. When you win, record the prize with the account it arrived in.")
+                MutedText("4. Come back here only to delete any existing \"Chit fund\" asset.")
+            }
+            Spacer(Modifier.height(4.dp))
+        }
         AppCard {
             type.fields.forEach { asset ->
                 AssetFieldInput(asset.field, values[asset.key].orEmpty()) {
@@ -193,27 +210,36 @@ fun AssetFormScreen(
             }
         }
         error?.let { Text(it, color = ExpenseRed) }
-        Button(
-            onClick = {
-                val name = values["name"].orEmpty().trim()
-                if (name.isEmpty()) {
-                    error = "Enter a name."
-                    return@Button
-                }
-                assetProblem(type, values.toMap())?.let {
-                    error = it
-                    return@Button
-                }
-                if (cost > 0L && paidFromId.isBlank()) {
-                    error = "Choose the account this was paid from."
-                    return@Button
-                }
-                onSave(name, values.toMap(), paidFromId.takeIf { cost > 0L })
-            },
-            modifier = Modifier.fillMaxWidth(),
-            colors = ButtonDefaults.buttonColors(containerColor = Teal),
-        ) {
-            Text("Save")
+        if (type == AssetType.CHIT && !chitAcknowledged) {
+            OutlinedButton(
+                onClick = { chitAcknowledged = true },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("I understand, save as an asset anyway")
+            }
+        } else {
+            Button(
+                onClick = {
+                    val name = values["name"].orEmpty().trim()
+                    if (name.isEmpty()) {
+                        error = "Enter a name."
+                        return@Button
+                    }
+                    assetProblem(type, values.toMap())?.let {
+                        error = it
+                        return@Button
+                    }
+                    if (cost > 0L && paidFromId.isBlank()) {
+                        error = "Choose the account this was paid from."
+                        return@Button
+                    }
+                    onSave(name, values.toMap(), paidFromId.takeIf { cost > 0L })
+                },
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(containerColor = Teal),
+            ) {
+                Text("Save")
+            }
         }
     }
 }
