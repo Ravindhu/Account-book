@@ -407,6 +407,7 @@ data class FxPostingRow(
     val amountMinor: Long,
     val currency: String,
     val fxRate: String?,
+    val date: String,
 )
 
 @Dao
@@ -1027,7 +1028,7 @@ abstract class AccountDao {
         """
         SELECT postings.accountRef AS accountRef, postings.side AS side,
             postings.amountMinor AS amountMinor, postings.currency AS currency,
-            ledger_transactions.fxRate AS fxRate
+            ledger_transactions.fxRate AS fxRate, ledger_transactions.date AS date
         FROM postings
         INNER JOIN ledger_transactions ON ledger_transactions.id = postings.transactionId
         WHERE postings.accountRef LIKE 'ACCOUNT:%' AND postings.currency <> 'INR'

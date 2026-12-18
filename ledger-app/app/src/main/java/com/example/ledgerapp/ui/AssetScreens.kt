@@ -47,6 +47,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.ledgerapp.chits.pctText
 import com.example.ledgerapp.assets.AssetType
+import com.example.ledgerapp.assets.assetCostBasis
+import com.example.ledgerapp.assets.assetProblem
 import com.example.ledgerapp.assets.calcAsset
 import com.example.ledgerapp.assets.decodeAssetFields
 import com.example.ledgerapp.data.AssetEntity
@@ -159,7 +161,7 @@ fun AssetFormScreen(
     val values = remember(type) { mutableStateMapOf<String, String>() }
     var error by remember { mutableStateOf<String?>(null) }
     var paidFromId by remember(type) { mutableStateOf("") }
-    val cost = calcAsset(type, values.toMap()).value ?: 0L
+    val cost = assetCostBasis(type, values.toMap())
     val liquidAccounts = accounts.filter {
         it.account.type != AccountType.SECURITY_DEPOSIT.name && it.account.type != AccountType.DEMAT_CASH.name
     }
@@ -196,6 +198,10 @@ fun AssetFormScreen(
                 val name = values["name"].orEmpty().trim()
                 if (name.isEmpty()) {
                     error = "Enter a name."
+                    return@Button
+                }
+                assetProblem(type, values.toMap())?.let {
+                    error = it
                     return@Button
                 }
                 if (cost > 0L && paidFromId.isBlank()) {

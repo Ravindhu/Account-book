@@ -5,6 +5,8 @@ import com.example.ledgerapp.assets.REVALUED_ON_KEY
 import com.example.ledgerapp.assets.REVALUED_KEY
 import com.example.ledgerapp.assets.AssetPledgeDraft
 import com.example.ledgerapp.assets.PledgeRepaymentDraft
+import com.example.ledgerapp.assets.assetCostBasis
+import com.example.ledgerapp.assets.assetPurchaseDate
 import com.example.ledgerapp.assets.calcAsset
 import org.json.JSONArray
 import androidx.compose.material3.IconButton
@@ -617,7 +619,7 @@ class MainActivity : FragmentActivity() {
         lifecycleScope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    val cost = calcAsset(type, values).value ?: 0L
+                    val cost = assetCostBasis(type, values)
                     val linkedAccount = paidFromAccountId?.takeIf { cost > 0L }
                     val asset = AssetEntity(
                         id = UUID.randomUUID().toString(),
@@ -633,7 +635,7 @@ class MainActivity : FragmentActivity() {
                         val transactionId = UUID.randomUUID().toString()
                         database.accountDao().recordAssetPurchase(
                             asset = asset,
-                            transaction = pledgeTransaction(transactionId, LocalDate.now(), "Bought: $name", "WEALTH_PURCHASE"),
+                            transaction = pledgeTransaction(transactionId, assetPurchaseDate(values), "Bought: $name", "WEALTH_PURCHASE"),
                             postings = listOf(
                                 pledgePosting(transactionId, "EXTERNAL:ASSET:${asset.id}", "DEBIT", cost),
                                 pledgePosting(transactionId, "ACCOUNT:$linkedAccount", "CREDIT", cost),
@@ -1233,7 +1235,7 @@ class MainActivity : FragmentActivity() {
         lifecycleScope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    val cost = calcAsset(AssetType.valueOf(asset.type), decodeAssetFields(asset.fieldsJson)).value ?: 0L
+                    val cost = assetCostBasis(AssetType.valueOf(asset.type), decodeAssetFields(asset.fieldsJson))
                     require(cost > 0L)
                     val transactionId = UUID.randomUUID().toString()
                     val date = java.time.Instant.ofEpochMilli(asset.createdAt).atZone(java.time.ZoneId.systemDefault()).toLocalDate()

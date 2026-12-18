@@ -140,8 +140,9 @@ private fun Map<String, String>.date(key: String): LocalDate? =
 
 private fun daysBetween(a: LocalDate, b: LocalDate): Long = ChronoUnit.DAYS.between(a, b).coerceAtLeast(0)
 
+/** Whole months from [a] to [b]. A month counts only once it is complete, so Jan 31 to Feb 1 is zero. */
 private fun monthsBetween(a: LocalDate, b: LocalDate): Int =
-    ((b.year - a.year) * 12 + (b.monthValue - a.monthValue)).coerceAtLeast(0)
+    ChronoUnit.MONTHS.between(a, b).coerceAtLeast(0L).toInt()
 
 /** Works out the value of one asset as of [asOf], using the same rules as the prototype. */
 /** Saved field holding an asset's latest revalued market value, in paise. Set by a revaluation. */
@@ -179,15 +180,19 @@ private fun calcAssetRows(type: AssetType, v: Map<String, String>, asOf: LocalDa
             }
             val value = v.paiseOrNull("marketValue") ?: worth
             val ded = price - worth
-            AssetWorkings(value, ded, "Depreciation", listOf(
+            val adjustment = value - worth
+            AssetWorkings(value, ded, "Depreciation", listOfNotNull(
                 WorkRow("Purchase price", price),
                 WorkRow("Depreciation (reducing balance)", -ded, minus = true),
+                if (adjustment != 0L) WorkRow("Market value adjustment", adjustment) else null,
                 WorkRow("Value now", value, total = true),
             ))
         }
         AssetType.FD -> {
             val principal = v.paise("principal")
-            val years = daysBetween(v.date("start") ?: asOf, asOf) / 365.0
+            // Interest stops at maturity. Before maturity the value keeps growing up to today.
+            val end = v.date("maturity")?.let { minOf(it, asOf) } ?: asOf
+            val years = daysBetween(v.date("start") ?: asOf, end) / 365.0
             val n = when (v["comp"]) { "Monthly" -> 12.0; "Yearly" -> 1.0; else -> 4.0 }
             val interest = Math.round(principal * ((1 + v.number("rate") / 100 / n).pow(n * years) - 1))
             val tds = Math.round(interest * v.number("tds") / 100)
@@ -352,3 +357,50 @@ fun decodeAssetFields(json: String): Map<String, String> {
     val obj = JSONObject(json)
     return obj.keys().asSequence().associateWith { obj.optString(it) }
 }
+
+private val NUMBER_KEYS = setOf("rate", "tds", "months", "paid", "total", "charge", "units", "shares", "nav", "fair")
+private val DATE_KEYS = setOf("start", "maturity", "valueDate", "due")
+
+/**
+ * The first problem with what was typed for an asset, or null when it can be saved. Text that cannot be
+ * read as a number or a date is reported, rather than being counted as zero.
+ */
+fun assetProblem(type: AssetType, v: Map<String, String>): String? {
+    type.fields.forEach { (key, field) ->
+        val text = v[key]?.trim().orEmpty()
+        if (text.isEmpty()) return@forEach
+        val ok = when {
+            key in DATE_KEYS -> runCatching { LocalDate.parse(text) }.isSuccess
+            field.kind == FieldKind.AMOUNT -> text.replace(",", "").toBigDecimalOrNull() != null
+            key in NUMBER_KEYS -> text.toDoubleOrNull() != null
+            else -> true
+        }
+        if (!ok) {
+            val hint = if (key in DATE_KEYS) "as yyyy-mm-dd" else "as a number, without % or ₹"
+            return "Enter ${field.label} $hint."
+        }
+    }
+    return null
+}
+
+/** The money that left (or would leave) an account to buy this asset: the price paid, not its value today. */
+fun assetCostBasis(type: AssetType, v: Map<String, String>, asOf: LocalDate = LocalDate.now()): Long = when (type) {
+    AssetType.VEHICLE -> v.paise("price")
+    AssetType.FD -> v.paise("principal")
+    AssetType.RD -> {
+        val tenure = v.number("months").toInt()
+        val months = minOf(monthsBetween(v.date("start") ?: asOf, asOf), tenure)
+        v.paise("monthly") * months.coerceAtLeast(0)
+    }
+    AssetType.PPF -> v.paise("contributions")
+    AssetType.INSURANCE -> v.paise("premiums")
+    AssetType.CHIT -> v.paise("monthly") * v.number("paid").toInt()
+    AssetType.PMS -> v.paise("invested")
+    AssetType.AIF -> v.paise("called")
+    AssetType.UNLISTED -> Math.round(v.number("shares") * v.paise("cost"))
+    AssetType.MUTUAL_FUND -> v.paise("invested")
+    AssetType.OTHER -> v.paise("value")
+}
+
+/** Date the asset was bought, from its start field. Falls back to today. */
+fun assetPurchaseDate(v: Map<String, String>): LocalDate = v.date("start") ?: LocalDate.now()

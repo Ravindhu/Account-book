@@ -32,7 +32,8 @@ fun holdingsOf(trades: List<TradeEntity>, prices: Map<String, Long>): List<Holdi
             } else if (qty > EPS) {
                 val sold = minOf(t.quantity, qty)
                 val costOfSold = Math.round(cost / qty * sold)
-                val proceeds = Math.round(sold * t.priceMinor) - t.chargesMinor
+                val chargesOfSold = if (t.quantity > 0) Math.round(t.chargesMinor * (sold / t.quantity)) else t.chargesMinor
+                val proceeds = Math.round(sold * t.priceMinor) - chargesOfSold
                 realised += proceeds - costOfSold
                 cost -= costOfSold
                 qty -= sold

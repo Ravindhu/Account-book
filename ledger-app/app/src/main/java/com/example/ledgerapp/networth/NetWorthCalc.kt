@@ -158,18 +158,10 @@ fun netWorthReport(
     val netWorth = modules.filter { it.included }.sumOf { it.valueMinor }
 
     // Liquidity uses the raw values, so the switches above do not change it.
-    val fyStart = if (today.monthValue >= 4) LocalDate.of(today.year, 4, 1) else LocalDate.of(today.year - 1, 4, 1)
-    val fyEntries = input.entries.filter {
-        val d = LocalDate.parse(it.date)
-        !d.isBefore(fyStart) && !d.isAfter(today)
-    }
-    val fyIncome = fyEntries.filter { it.kind == "INCOME" }.sumOf { it.inrMinor }
-    val fyExpense = fyEntries.filter { it.kind == "EXPENSE" }.sumOf { it.inrMinor }
     val goldUnpledged = input.inventory
         .filter { it.kind == "GOLD" && it.id !in pledgedItemIds }
         .sumOf { valueById[it.id]?.value ?: 0L }
     val liquidityParts = listOf(
-        LiquidityPart("Income less expenses, this financial year", fyIncome - fyExpense),
         LiquidityPart("Unpledged gold and silver at $GOLD_LIQUIDITY_PERCENT% of value", goldUnpledged * GOLD_LIQUIDITY_PERCENT / 100),
         LiquidityPart("Money lent and still to come back", lent),
         LiquidityPart("Broker account and trading holdings", tradingRaw),
@@ -205,9 +197,18 @@ fun netWorthReport(
     )
 }
 
-/** INR value of an account. Foreign accounts count each posting at the rate typed on that entry. */
+/**
+ * INR value of an account. Foreign accounts are valued at the most recent rate typed for their currency,
+ * so the value follows the latest exchange rate. Without any rate, each posting is counted at its own rate.
+ */
 private fun inrOf(account: AccountWithBalance, foreign: List<FxPostingRow>): Long {
     if (account.account.currency == "INR") return account.balanceMinor
+    val currency = account.account.currency
+    val latest = foreign
+        .filter { it.currency == currency && !it.fxRate.isNullOrBlank() }
+        .maxByOrNull { it.date }
+        ?.fxRate
+    if (latest != null) return toInrMinor(account.balanceMinor, currency, latest)
     val ref = "ACCOUNT:${account.account.id}"
     return foreign.filter { it.accountRef == ref }.sumOf { row ->
         val signed = if (row.side == "DEBIT") row.amountMinor else -row.amountMinor

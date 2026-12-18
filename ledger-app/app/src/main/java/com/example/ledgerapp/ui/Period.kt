@@ -42,7 +42,7 @@ fun rangeFor(key: PeriodKey, today: LocalDate, customFrom: LocalDate, customTo: 
             val start = if (today.monthValue >= 4) LocalDate.of(today.year, 4, 1) else LocalDate.of(today.year - 1, 4, 1)
             DateRange(start, today)
         }
-        PeriodKey.CUSTOM -> DateRange(customFrom, customTo)
+        PeriodKey.CUSTOM -> if (customFrom.isAfter(customTo)) DateRange(customTo, customFrom) else DateRange(customFrom, customTo)
     }
 
 /** Holds the period filter shared by Home and the breakdown screens. */
