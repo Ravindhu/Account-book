@@ -64,9 +64,6 @@ import com.example.ledgerapp.data.ChitEntity
 import com.example.ledgerapp.data.ChitStageEntity
 import java.math.BigDecimal
 
-private val GREEN = Color(0xFF16A34A)
-private val BLUE = Color(0xFF2563EB)
-
 private fun periodText(c: ChitEntity): String =
     if (everyOf(c) == 1) "every month" else "every ${everyOf(c)} months"
 
@@ -270,8 +267,8 @@ fun ChitDetailScreen(
             Line("Minimum bid", "${chit.minBid}% a month", MaterialTheme.colorScheme.onSurface)
             Line("Min tick size", formatInr(terms.tickSizeMinor), MaterialTheme.colorScheme.onSurface)
             Line("Foreman commission", "${chit.commPct}%", MaterialTheme.colorScheme.onSurface)
-            Line("Best stage by MIRR", bestIrr?.let { "Stage ${it.no} · ${pctText(it.mirr)}" } ?: "–", BLUE)
-            Line("Best gain with lending", bestLend?.let { "Stage ${it.no} · ${formatInr(it.lendGainMinor)}" } ?: "–", GREEN)
+            Line("Best stage by MIRR", bestIrr?.let { "Stage ${it.no} · ${pctText(it.mirr)}" } ?: "–", Teal)
+            Line("Best gain with lending", bestLend?.let { "Stage ${it.no} · ${formatInr(it.lendGainMinor)}" } ?: "–", IncomeGreen)
             Line("Payment model", if (terms.model == "flat") "Flat" else "Each period", MaterialTheme.colorScheme.onSurface)
         }
         AppCard {
@@ -302,7 +299,7 @@ fun ChitDetailScreen(
                             if (r.gainMinor < 0) ExpenseRed else IncomeGreen,
                             if (r.lendGainMinor < 0) ExpenseRed else IncomeGreen,
                             null,
-                            BLUE,
+                            Teal,
                             null,
                         ),
                         highlight = bestIrr != null && r.no == bestIrr.no,
@@ -340,7 +337,7 @@ fun ChitDetailScreen(
                             if (r.gainMinor < 0) ExpenseRed else IncomeGreen,
                             if (r.lendGainMinor < 0) ExpenseRed else IncomeGreen,
                             null,
-                            BLUE,
+                            Teal,
                         ),
                         highlight = bestLend != null && r.no == bestLend.no,
                         onClick = null,

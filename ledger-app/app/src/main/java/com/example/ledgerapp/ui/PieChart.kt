@@ -48,6 +48,7 @@ fun RotatingPie(slices: List<PieSlice>, base: Long, modifier: Modifier = Modifie
     val total = slices.sumOf { it.value }
     val nameColor = MaterialTheme.colorScheme.onSurface.toArgb()
     val shareColor = MaterialTheme.colorScheme.onSurfaceVariant.toArgb()
+    val trackColor = MaterialTheme.colorScheme.surfaceVariant
     Box(modifier = modifier.fillMaxWidth().height(180.dp), contentAlignment = Alignment.Center) {
         Canvas(
             modifier = Modifier
@@ -71,7 +72,7 @@ fun RotatingPie(slices: List<PieSlice>, base: Long, modifier: Modifier = Modifie
             val radius = size.minDimension * 0.24f
             val center = Offset(size.width / 2f, size.height / 2f)
             if (total <= 0L || base <= 0L) {
-                drawCircle(color = Color(0xFFE3E7EE), radius = radius, center = center)
+                drawCircle(color = trackColor, radius = radius, center = center)
                 return@Canvas
             }
             val nameSize = 12.sp.toPx()

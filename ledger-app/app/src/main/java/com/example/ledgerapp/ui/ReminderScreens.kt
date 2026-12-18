@@ -22,8 +22,6 @@ import androidx.compose.ui.unit.dp
 import com.example.ledgerapp.reminders.Reminder
 import com.example.ledgerapp.reminders.ReminderGroup
 
-private val BellCountColor = Color(0xFFFDE68A)
-
 /** Top bar shown on the main tabs: app name on the left, alert bell with its count on the right. */
 @Composable
 fun AlertsBar(count: Int, onAlerts: () -> Unit) {
@@ -46,7 +44,7 @@ fun AlertsBar(count: Int, onAlerts: () -> Unit) {
                 Text(
                     " $count",
                     fontWeight = FontWeight.Bold,
-                    color = BellCountColor,
+                    color = MaterialTheme.colorScheme.primary,
                     style = MaterialTheme.typography.labelLarge,
                 )
             }

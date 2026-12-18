@@ -37,8 +37,6 @@ import java.time.LocalDate
 val EntryRow.inrMinor: Long
     get() = toInrMinor(amountMinor, currency, fxRate)
 
-private val UnspentColor = Color(0xFFE3E7EE)
-
 /** Rows whose date falls inside [range]. Dates are stored as ISO yyyy-MM-dd. */
 fun entriesInRange(entries: List<EntryRow>, range: DateRange): List<EntryRow> =
     entries.filter { range.contains(LocalDate.parse(it.date)) }
@@ -53,7 +51,7 @@ fun buildPieSlices(rows: List<EntryRow>, income: Long, expense: Long): List<PieS
         .mapIndexed { i, (name, value) -> PieSlice(name, value, SliceColors[i % SliceColors.size]) }
         .toMutableList()
     val unspent = income - expense
-    if (unspent > 0L) slices += PieSlice("Unspent", unspent, UnspentColor, unspent = true)
+    if (unspent > 0L) slices += PieSlice("Unspent", unspent, UnspentGrey, unspent = true)
     return slices
 }
 

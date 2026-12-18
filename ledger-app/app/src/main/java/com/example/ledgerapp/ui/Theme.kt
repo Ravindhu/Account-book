@@ -16,19 +16,18 @@ val CardBorder = Color(0xFFE3E7EE)
 val PageBackground = Color(0xFFF4F6F8)
 
 val SliceColors = listOf(
-    Color(0xFF2563EB),
-    Color(0xFFD97706),
-    Color(0xFF9333EA),
-    Color(0xFFDC2626),
-    Color(0xFF0891B2),
-    Color(0xFFDB2777),
-    Color(0xFF4B5563),
-    Color(0xFFCA8A04),
-    Color(0xFF7C3AED),
-    Color(0xFF0369A1),
-    Color(0xFFBE123C),
-    Color(0xFF334155),
+    Color(0xFF0F766E),
+    Color(0xFF1E3A8A),
+    Color(0xFF92400E),
+    Color(0xFF475569),
+    Color(0xFF0E7490),
+    Color(0xFF6B21A8),
+    Color(0xFF4D7C0F),
+    Color(0xFF64748B),
 )
+
+/** Neutral grey for the part of income not yet spent. Visible on light and dark backgrounds. */
+val UnspentGrey = Color(0xFF9AA3B2)
 
 private val LedgerColors = lightColorScheme(
     primary = Teal,
