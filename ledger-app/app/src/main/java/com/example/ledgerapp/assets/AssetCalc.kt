@@ -110,6 +110,8 @@ data class AssetWorkings(
     val rows: List<WorkRow>,
     /** Return on the money put in. Null when there is no cost to measure against. */
     val returns: AssetReturn? = null,
+    /** Set when an entered number or date cannot be read. The value above is then not reliable. */
+    val problem: String? = null,
 )
 
 /**
@@ -152,6 +154,7 @@ const val REVALUED_KEY = "revaluedMinor"
 const val REVALUED_ON_KEY = "revaluedOn"
 
 fun calcAsset(type: AssetType, v: Map<String, String>, asOf: LocalDate = LocalDate.now()): AssetWorkings {
+    val problem = assetProblem(type, v)
     val revalued = v[REVALUED_KEY]?.toLongOrNull()
     if (revalued != null) {
         val on = v[REVALUED_ON_KEY]
@@ -162,10 +165,11 @@ fun calcAsset(type: AssetType, v: Map<String, String>, asOf: LocalDate = LocalDa
             deductionLabel = "",
             rows = listOf(WorkRow(label, revalued, total = true)),
             returns = assetReturn(type, v, revalued, asOf),
+            problem = problem,
         )
     }
     val base = calcAssetRows(type, v, asOf)
-    return base.copy(returns = assetReturn(type, v, base.value, asOf))
+    return base.copy(returns = assetReturn(type, v, base.value, asOf), problem = problem)
 }
 
 private fun calcAssetRows(type: AssetType, v: Map<String, String>, asOf: LocalDate): AssetWorkings =

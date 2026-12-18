@@ -338,6 +338,7 @@ fun AssetDetailScreen(
         ScreenHeader(asset.name, onBack)
         AppCard {
             MutedText(type.label)
+            workings.problem?.let { Text(it, color = ExpenseRed) }
             Text(
                 workings.value?.let { formatInr(it) } ?: "Not valued",
                 style = MaterialTheme.typography.headlineSmall,
