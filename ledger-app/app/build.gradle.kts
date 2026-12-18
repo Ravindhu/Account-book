@@ -48,3 +48,7 @@ dependencies {
     implementation("com.google.android.gms:play-services-auth:21.2.0")
     ksp("androidx.room:room-compiler:2.6.1")
 }
+
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+}

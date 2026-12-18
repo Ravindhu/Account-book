@@ -1068,6 +1068,19 @@ abstract class AccountDao {
         """,
     )
     abstract suspend fun getForeignPostings(): List<FxPostingRow>
+
+    /** Every posting to an account, in account currency, with its date. Used to work out earlier month ends. */
+    @Query(
+        """
+        SELECT postings.accountRef AS accountRef, postings.side AS side,
+            postings.amountMinor AS amountMinor, postings.currency AS currency,
+            ledger_transactions.fxRate AS fxRate, ledger_transactions.date AS date
+        FROM postings
+        INNER JOIN ledger_transactions ON ledger_transactions.id = postings.transactionId
+        WHERE postings.accountRef LIKE 'ACCOUNT:%'
+        """,
+    )
+    abstract suspend fun getAccountPostings(): List<FxPostingRow>
 }
 
 val MIGRATION_1_2 = object : Migration(1, 2) {

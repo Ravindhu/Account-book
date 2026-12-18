@@ -119,6 +119,11 @@ fun InventoryFormScreen(
     ) {
         ScreenHeader("New ${kind.label.lowercase()}", onBack)
         AppCard {
+            Text("Record each purchase once")
+            MutedText("If you paid from an account, choose it below. That takes the cost out of the account. Do not also record the same money as an expense.")
+            MutedText("If you bought this with a loan, record the loan under Pledges instead.")
+        }
+        AppCard {
             kind.fields.forEach { asset ->
                 AssetFieldInput(asset.field, values[asset.key].orEmpty()) {
                     values[asset.key] = it
@@ -338,6 +343,10 @@ fun PledgeFormScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         ScreenHeader("New pledge", onBack)
+        AppCard {
+            Text("Record the loan once")
+            MutedText("The loan goes into the account you choose here. Do not also record it as income, or as money borrowed in Borrowers.")
+        }
         AppCard {
             Text("Item pledged", fontWeight = FontWeight.SemiBold)
             if (itemRows.isEmpty()) MutedText("Add gold, silver, land or a house first.")

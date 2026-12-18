@@ -25,7 +25,9 @@ import com.example.ledgerapp.inventory.calcPledge
 import com.example.ledgerapp.trading.holdingsOf
 import com.example.ledgerapp.ui.inrMinor
 import com.example.ledgerapp.ui.toInrMinor
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -57,6 +59,8 @@ data class NetWorthInput(
     val assetPledges: List<AssetPledgeInfo> = emptyList(),
     /** Net paid into chit funds: instalments paid from accounts less prize money received. */
     val chitLedgerMinor: Long = 0L,
+    /** Every posting to an account, for working out balances at earlier month ends. */
+    val accountPostings: List<FxPostingRow> = emptyList(),
     val borrowers: List<BorrowerEntity>,
     val loans: List<LoanEntity>,
     val pf: List<PfEntity>,
@@ -171,17 +175,48 @@ fun netWorthReport(
 
     val accountsIncluded = NetWorthModules.ACCOUNTS !in excluded
     val monthLabel = DateTimeFormatter.ofPattern("MMM yy", Locale.ENGLISH)
+    val includedAccountIds = input.accounts
+        .filterNot { isSecurity(it) || isDemat(it) || !it.account.includeInNetWorth }
+        .map { it.account.id }
+        .toSet()
+    fun addedOn(epochMillis: Long): LocalDate =
+        Instant.ofEpochMilli(epochMillis).atZone(ZoneId.systemDefault()).toLocalDate()
+    fun boughtOn(asset: AssetEntity): LocalDate =
+        decodeAssetFields(asset.fieldsJson)["start"]?.let { s -> runCatching { LocalDate.parse(s) }.getOrNull() }
+            ?: addedOn(asset.createdAt)
+
+    /**
+     * Net worth at a past month end: today's figure, with later account movements undone, and with assets
+     * and inventory valued as at that date. Items bought after that date are left out. Pledges, loans,
+     * PF, trading holdings, chits and businesses are still taken at today's value.
+     */
+    fun netWorthAt(end: LocalDate): Long {
+        val laterAccounts = if (accountsIncluded) {
+            input.accountPostings
+                .filter { LocalDate.parse(it.date).isAfter(end) && it.accountRef.removePrefix("ACCOUNT:") in includedAccountIds }
+                .sumOf { row ->
+                    val inr = toInrMinor(row.amountMinor, row.currency, row.fxRate)
+                    if (row.side == "DEBIT") inr else -inr
+                }
+        } else 0L
+        val assetsThen = input.assets
+            .filter { !boughtOn(it).isAfter(end) }
+            .sumOf { calcAsset(AssetType.valueOf(it.type), decodeAssetFields(it.fieldsJson), end).value ?: 0L }
+        val assetsDelta = if (NetWorthModules.ASSETS in excluded) 0L else assetsThen - assetsRaw
+        val inventoryThen = input.inventory
+            .filter { !addedOn(it.createdAt).isAfter(end) }
+            .sumOf { calcInventory(it, end).value ?: 0L }
+        val inventoryDelta = if (NetWorthModules.INVENTORY in excluded) 0L else inventoryThen - inventoryRaw
+        return netWorth - laterAccounts + assetsDelta + inventoryDelta
+    }
+
     val months = (11 downTo 0).map { back ->
         val ym = YearMonth.from(today).minusMonths(back.toLong())
         val end = ym.atEndOfMonth()
         val inMonth = input.entries.filter { YearMonth.from(LocalDate.parse(it.date)) == ym }
-        // Going back in time, undo the cash movements that came after the month end.
-        val laterCash = input.entries
-            .filter { LocalDate.parse(it.date).isAfter(end) }
-            .sumOf { if (it.kind == "INCOME") it.inrMinor else if (it.kind == "EXPENSE") -it.inrMinor else 0L }
         MonthPoint(
             label = ym.format(monthLabel),
-            netWorthMinor = if (accountsIncluded) netWorth - laterCash else netWorth,
+            netWorthMinor = netWorthAt(end),
             incomeMinor = inMonth.filter { it.kind == "INCOME" }.sumOf { it.inrMinor },
             expenseMinor = inMonth.filter { it.kind == "EXPENSE" }.sumOf { it.inrMinor },
         )

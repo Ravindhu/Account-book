@@ -2622,6 +2622,7 @@ class MainActivity : FragmentActivity() {
             val loadedAssetPledges = withContext(Dispatchers.IO) { database.accountDao().getAssetPledges() }
             assetPledges.clear()
             assetPledges.addAll(loadedAssetPledges)
+            val loadedAccountPostings = withContext(Dispatchers.IO) { database.accountDao().getAccountPostings() }
             val loadedChitLedger = withContext(Dispatchers.IO) {
                 val dao = database.accountDao()
                 database.chitDao().getAll().sumOf { chit -> chit.currentValueMinor ?: dao.chitLedgerOf(chit.id) }
@@ -2694,6 +2695,7 @@ class MainActivity : FragmentActivity() {
             netWorthInput = NetWorthInput(
                 accounts = loadedAccounts,
                 foreign = foreign,
+                accountPostings = loadedAccountPostings,
                 entries = loadedEntries,
                 assets = loadedAssets.filter { it.status != "SOLD" },
                 inventory = loadedInventory,
