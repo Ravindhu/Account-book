@@ -102,22 +102,29 @@ fun HomeChartsCard(
                 else -> NetWorthTrend(months)
             }
             Spacer(Modifier.height(4.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                repeat(CHART_PAGES) { i ->
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .background(
-                                if (i == page) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                                CircleShape,
-                            ),
-                    )
-                    Spacer(Modifier.width(6.dp))
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { page = (page - 1).coerceAtLeast(0) }, enabled = page > 0) { Text("‹ Back") }
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    repeat(CHART_PAGES) { i ->
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .background(
+                                    if (i == page) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                                    CircleShape,
+                                ),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                    }
                 }
+                TextButton(
+                    onClick = { page = (page + 1).coerceAtMost(CHART_PAGES - 1) },
+                    enabled = page < CHART_PAGES - 1,
+                ) { Text("Next ›") }
             }
         }
     }

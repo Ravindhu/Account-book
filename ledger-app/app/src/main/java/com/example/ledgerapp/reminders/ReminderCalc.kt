@@ -24,7 +24,10 @@ sealed class ReminderTarget {
     data class Chit(val id: String) : ReminderTarget()
     data class Borrower(val id: String) : ReminderTarget()
     data object Pledges : ReminderTarget()
+    data class Pledge(val id: String) : ReminderTarget()
     data object Obligations : ReminderTarget()
+    data class Obligation(val id: String) : ReminderTarget()
+    data class Item(val id: String) : ReminderTarget()
     data object Recurring : ReminderTarget()
     data object Inventory : ReminderTarget()
 }
@@ -73,7 +76,7 @@ fun buildReminders(
         val due = o.dueDate?.let { LocalDate.parse(it) } ?: return@forEach
         val days = daysUntil(due)
         if (days <= leadDays) {
-            out.add(Reminder("Obligation", "${o.title} due $due", dueWhen(days), groupOf(days), ReminderTarget.Obligations, days))
+            out.add(Reminder("Obligation", "${o.title} due $due", dueWhen(days), groupOf(days), ReminderTarget.Obligation(o.id), days))
         }
     }
 
@@ -84,7 +87,7 @@ fun buildReminders(
 
     inventory.forEach { item ->
         if (calcInventory(item, today).stale) {
-            out.add(Reminder("Valuation", "${item.name} needs a fresh valuation", "Stale", ReminderGroup.OVERDUE, ReminderTarget.Inventory, -100000L))
+            out.add(Reminder("Valuation", "${item.name} needs a fresh valuation", "Stale", ReminderGroup.OVERDUE, ReminderTarget.Item(item.id), -100000L))
         }
     }
 
@@ -94,7 +97,7 @@ fun buildReminders(
             ?: return@forEach
         val days = daysUntil(due)
         if (days <= leadDays) {
-            out.add(Reminder("Pledge", "Pledge with ${p.lender} due $due", dueWhen(days), groupOf(days), ReminderTarget.Pledges, days))
+            out.add(Reminder("Pledge", "Pledge with ${p.lender} due $due", dueWhen(days), groupOf(days), ReminderTarget.Pledge(p.id), days))
         }
     }
 

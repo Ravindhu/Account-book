@@ -115,7 +115,7 @@ sealed class Route {
     data class BusinessDetail(val id: String) : Route()
     data object BusinessNew : Route()
     data object FullNetWorth : Route()
-    data object Roundup : Route()
+    data object AdjustingEntries : Route()
     data object Installments : Route()
     data object InstallmentNew : Route()
     data class SubCategories(val kind: String, val category: String) : Route()
@@ -154,7 +154,10 @@ fun ScreenHeader(title: String, onBack: () -> Unit) {
 }
 
 /** Where a reminder's tap leads. */
-private fun ReminderTarget.toRoute(): Route = when (this) {
+private fun ReminderTarget.toRoute(obligations: List<ObligationEntity>, pledges: List<PledgeEntity>): Route = when (this) {
+    is ReminderTarget.Obligation -> obligations.firstOrNull { it.id == id }?.let { Route.ObligationEdit(it) } ?: Route.Obligations
+    is ReminderTarget.Pledge -> pledges.firstOrNull { it.id == id }?.let { Route.PledgeRelease(it) } ?: Route.Pledges
+    is ReminderTarget.Item -> Route.InvDetail(id)
     is ReminderTarget.Chit -> Route.ChitDetail(id)
     is ReminderTarget.Borrower -> Route.BorrowerDetail(id)
     ReminderTarget.Pledges -> Route.Pledges
@@ -348,7 +351,7 @@ fun AppShell(
                         onSettings = { route = Route.Settings },
                         onCategories = { route = Route.Categories },
                         onNetWorth = { route = Route.FullNetWorth },
-                        onRoundup = { route = Route.Roundup },
+                        onAdjustingEntries = { route = Route.AdjustingEntries },
                         onComing = { title, body -> route = Route.Coming(title, body) },
                     )
                 }
@@ -699,7 +702,7 @@ fun AppShell(
                     },
                 )
                 Route.FullNetWorth -> NetWorthReportScreen(report = report, onBack = { route = Route.Tabs })
-                Route.Roundup -> RoundupScreen(entries = entries, onBack = { route = Route.Tabs })
+                Route.AdjustingEntries -> AdjustingEntryScreen(entries = entries, accounts = accounts, onBack = { route = Route.Tabs })
                 Route.Installments -> InstallmentsScreen(
                     plans = installments,
                     onAdd = { route = Route.InstallmentNew },
@@ -786,7 +789,7 @@ fun AppShell(
                     reminders = reminders,
                     leadDays = AppSettings.leadDays,
                     onBack = { route = Route.Tabs },
-                    onOpen = { reminder -> reminder.target?.let { route = it.toRoute() } },
+                    onOpen = { reminder -> reminder.target?.let { route = it.toRoute(obligations, pledges) } },
                 )
                 Route.Backup -> BackupScreen(
                     backup = backup,
@@ -907,7 +910,7 @@ fun MoreScreen(
     onSettings: () -> Unit,
     onCategories: () -> Unit,
     onNetWorth: () -> Unit,
-    onRoundup: () -> Unit,
+    onAdjustingEntries: () -> Unit,
     onComing: (String, String) -> Unit,
 ) {
     Column(
@@ -927,7 +930,7 @@ fun MoreScreen(
                 "Money in breakdown" to { onBreakdown("INCOME") },
                 "Money out breakdown" to { onBreakdown("EXPENSE") },
                 "Full net worth report" to onNetWorth,
-                "Roundup report" to onRoundup,
+                "Adjusting entry report" to onAdjustingEntries,
             ),
         )
         Text("Other", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
