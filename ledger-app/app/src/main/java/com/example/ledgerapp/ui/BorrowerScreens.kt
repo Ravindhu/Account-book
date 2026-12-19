@@ -16,6 +16,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -55,6 +56,7 @@ fun BorrowersScreen(
     onAdd: () -> Unit,
     onBack: () -> Unit,
 ) {
+    var showArchived by remember { mutableStateOf(false) }
     val active = rows.filter { !it.archived }
     val lent = active.filter { it.direction == Direction.LENT }.sumOf { it.outstanding }
     val owed = active.filter { it.direction == Direction.BORROWED }.sumOf { it.outstanding }
@@ -68,13 +70,13 @@ fun BorrowersScreen(
     ) {
         ScreenHeader("Borrowers and loans", onBack)
         AppCard {
-            Row(horizontalArrangement = Arrangement.SpaceBetween) {
-                Column {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(modifier = Modifier.weight(1f)) {
                     MutedText("Lent out")
                     Text(formatInr(lent), color = IncomeGreen, fontWeight = FontWeight.SemiBold)
                 }
-                Column(horizontalAlignment = androidx.compose.ui.Alignment.End) {
-                    MutedText("Owed")
+                Column(modifier = Modifier.weight(1f)) {
+                    MutedText("I owe")
                     Text(formatInr(owed), color = ExpenseRed, fontWeight = FontWeight.SemiBold)
                 }
             }
@@ -84,8 +86,10 @@ fun BorrowersScreen(
         if (active.isEmpty()) MutedText("No active borrowers yet.")
         val archived = rows.filter { it.archived }
         if (archived.isNotEmpty()) {
-            Text("Archived", fontWeight = FontWeight.SemiBold)
-            archived.forEach { BorrowerCard(it, onOpen) }
+            TextButton(onClick = { showArchived = !showArchived }) {
+                Text(if (showArchived) "Hide archived (${archived.size})" else "Show archived (${archived.size})")
+            }
+            if (showArchived) archived.forEach { BorrowerCard(it, onOpen) }
         }
         Button(onClick = onAdd, modifier = Modifier.fillMaxWidth()) { Text("+ New borrower") }
     }

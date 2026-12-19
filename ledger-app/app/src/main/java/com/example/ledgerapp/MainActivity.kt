@@ -339,6 +339,7 @@ class MainActivity : FragmentActivity() {
                     onMarkChitPaid = ::markChitPaid,
                     onRecordPrize = ::recordChitPrize,
                     onSetChitValue = ::setChitValue,
+                    onDeleteChit = ::deleteChit,
                     pfAccounts = pfAccounts,
                     onSavePf = ::savePf,
                     onAdjustPf = ::adjustPf,
@@ -1545,6 +1546,25 @@ class MainActivity : FragmentActivity() {
     )
 
     /** Records the prize. Only the change from the prize already recorded is posted, through the chosen account. */
+    /** Deletes a chit with its instalments and prize, so accounts and net worth no longer include it. */
+    private fun deleteChit(chitId: String) {
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val accountDao = database.accountDao()
+                    accountDao.chitTransactionIds(chitId).forEach { accountDao.deleteEntry(it) }
+                    database.chitDao().deleteInstalments(chitId)
+                    database.chitDao().deleteChit(chitId)
+                }
+                loadAccounts()
+                Toast.makeText(this@MainActivity, "Chit deleted.", Toast.LENGTH_SHORT).show()
+            } catch (error: SQLException) {
+                Log.e(TAG, "Could not delete chit", error)
+                Toast.makeText(this@MainActivity, "The chit could not be deleted.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     /** Sets the optional current value of a chit (surrender or resale). A blank entry clears it. */
     private fun setChitValue(chitId: String, text: String) {
         val chit = chits.firstOrNull { it.id == chitId } ?: return
@@ -3123,6 +3143,7 @@ private fun AccountBookScreen(
     onMarkChitPaid: (String) -> Unit,
     onRecordPrize: (String, Map<String, String>) -> Unit,
     onSetChitValue: (String, String) -> Unit,
+    onDeleteChit: (String) -> Unit,
     pfAccounts: List<PfEntity>,
     onSavePf: (Map<String, String>) -> Unit,
     onAdjustPf: (String, String, Boolean, String?) -> Unit,
@@ -3207,6 +3228,7 @@ private fun AccountBookScreen(
             onMarkChitPaid = onMarkChitPaid,
             onRecordPrize = onRecordPrize,
             onSetChitValue = onSetChitValue,
+            onDeleteChit = onDeleteChit,
             pfAccounts = pfAccounts,
             onSavePf = onSavePf,
             onAdjustPf = onAdjustPf,

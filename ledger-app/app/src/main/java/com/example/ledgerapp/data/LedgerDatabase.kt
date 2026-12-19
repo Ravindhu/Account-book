@@ -790,6 +790,10 @@ abstract class AccountDao {
     @Query("SELECT COALESCE(SUM(CASE WHEN side = 'DEBIT' THEN amountMinor ELSE -amountMinor END), 0) FROM postings WHERE accountRef = 'EXTERNAL:CHIT:' || :chitId")
     abstract suspend fun chitLedgerOf(chitId: String): Long
 
+    /** Every transaction that touches a chit fund: instalments and prize. */
+    @Query("SELECT DISTINCT transactionId FROM postings WHERE accountRef = 'EXTERNAL:CHIT:' || :chitId")
+    abstract suspend fun chitTransactionIds(chitId: String): List<String>
+
     @Query("UPDATE assets SET status = :status, pledgedLoanId = :loanId WHERE id = :assetId")
     protected abstract suspend fun setAssetPledgeState(assetId: String, status: String, loanId: String?)
 
@@ -1221,6 +1225,12 @@ abstract class ChitDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     abstract suspend fun setInstalment(row: ChitInstalmentEntity)
+
+    @Query("DELETE FROM chit_instalments WHERE chitId = :chitId")
+    abstract suspend fun deleteInstalments(chitId: String)
+
+    @Query("DELETE FROM chits WHERE id = :chitId")
+    abstract suspend fun deleteChit(chitId: String)
 
     @Query("DELETE FROM chit_instalments WHERE chitId = :chitId AND installment = :installment")
     abstract suspend fun clearInstalment(chitId: String, installment: Int)

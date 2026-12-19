@@ -140,7 +140,7 @@ enum class AppTab(val label: String, val glyph: String) {
     ACCOUNTS("Accounts", "▤"),
     ADD("Add", "+"),
     WEALTH("Wealth", "◈"),
-    MORE("Wealth", "◈"),
+    MORE("More", "⋮"),
 }
 
 val COMING_MORE = emptyList<String>()
@@ -235,6 +235,7 @@ fun AppShell(
     onMarkChitPaid: (String) -> Unit,
     onRecordPrize: (String, Map<String, String>) -> Unit,
     onSetChitValue: (String, String) -> Unit,
+    onDeleteChit: (String) -> Unit,
     onSaveInventory: (InventoryKind, String, Map<String, String>, String?) -> Unit,
     onLinkInventoryPurchase: (InventoryEntity, String) -> Unit,
     onSavePledge: (String, Map<String, String>) -> Unit,
@@ -589,6 +590,7 @@ fun AppShell(
                             onMarkPaid = { onMarkChitPaid(chit.id) },
                             onRecordPrize = { route = Route.ChitPrize(chit.id) },
                             onSetCurrentValue = { text -> onSetChitValue(chit.id, text) },
+                            onDelete = { onDeleteChit(chit.id); route = Route.Chits },
                             onEdit = { route = Route.ChitEdit(chit.id) },
                             onSetInstalment = { n, minor, accountId -> onSetChitInstalment(chit.id, n, minor, accountId) },
                             accounts = accounts,

@@ -111,17 +111,6 @@ fun HomeContent(
                 TextButton(onClick = onOpenNetWorth) { Text("Full report") }
             }
         }
-        if (chitLine != null) {
-            AppCard {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        MutedText("Chit funds, best auction stage")
-                        Text(chitLine, fontWeight = FontWeight.SemiBold)
-                    }
-                    TextButton(onClick = onOpenChits) { Text("Open") }
-                }
-            }
-        }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             StatTile("Money in", income, IncomeGreen, Modifier.weight(1f)) { onOpenFlow("INCOME") }
             StatTile("Money out", expense, ExpenseRed, Modifier.weight(1f)) { onOpenFlow("EXPENSE") }

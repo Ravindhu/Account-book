@@ -223,6 +223,7 @@ fun ChitDetailScreen(
     onRecordPrize: () -> Unit,
     /** Saves the optional current value entered as text. A blank entry clears it. */
     onSetCurrentValue: (String) -> Unit = {},
+    onDelete: () -> Unit = {},
     onEdit: () -> Unit,
     /** Sets the amount paid for an instalment, or null to go back to the monthly amount. */
     accounts: List<AccountWithBalance> = emptyList(),
@@ -276,7 +277,7 @@ fun ChitDetailScreen(
         AppCard {
             Text("Auction stages", fontWeight = FontWeight.SemiBold)
             MutedText(
-                "Discount = minimum bid × months left × chit value ÷ (1 + minimum bid × months), rounded down to ₹1,000. Tap a stage to change its discount, gap, months, lending period or monthly amount paid. The + and − buttons move the discount by the min tick size. Bid is the monthly interest the discount implies.",
+                "Tap a stage to change its discount. The + and − buttons move it by the min tick size.",
             )
             ScrollTable(
                 headers = listOf("Stage", "Month", "Gap", "Months", "Discount", "Net", "Paid", "Gain", "Gain with lending", "XIRR", "MIRR", "Monthly paid"),
@@ -314,7 +315,7 @@ fun ChitDetailScreen(
         AppCard {
             Text("Lending by auction stage", fontWeight = FontWeight.SemiBold)
             MutedText(
-                "Net received is lent at ${chit.lendRatePct}% a year from the auction to the end of the chit. Interest is reinvested at ${chit.lendReinvestPct}%. Gain with lending is maturity minus total paid in.",
+                "Net received is lent at ${chit.lendRatePct}% a year from the auction to the end of the chit. Interest is reinvested at ${chit.lendReinvestPct}%.",
             )
             ScrollTable(
                 headers = listOf("Stage", "Month", "Lent", "Months", "Interest a month", "Reinvested", "Maturity", "Chit-only gain", "Gain with lending", "XIRR", "MIRR"),
@@ -419,6 +420,22 @@ fun ChitDetailScreen(
             },
             modifier = Modifier.fillMaxWidth(),
         ) { Text("Set current value (optional)") }
+        var showDelete by remember { mutableStateOf(false) }
+        OutlinedButton(onClick = { showDelete = true }, modifier = Modifier.fillMaxWidth()) { Text("Delete chit") }
+        if (showDelete) {
+            AlertDialog(
+                onDismissRequest = { showDelete = false },
+                title = { Text("Delete this chit?") },
+                text = { MutedText("Its instalments and prize are removed from accounts and net worth. This cannot be undone.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showDelete = false
+                        onDelete()
+                    }) { Text("Delete", color = ExpenseRed) }
+                },
+                dismissButton = { TextButton(onClick = { showDelete = false }) { Text("Cancel") } },
+            )
+        }
         if (showValue) {
             AlertDialog(
                 onDismissRequest = { showValue = false },
@@ -449,7 +466,7 @@ fun ChitDetailScreen(
 }
 
 private fun monthName(ym: java.time.YearMonth): String =
-    ym.month.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.ENGLISH) + " " + ym.year
+    ym.month.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.ENGLISH) + " " + ym.year
 
 /**
  * Dialog for one auction stage. Discount, monthly amount paid, months for the bid, gap and lending period.
@@ -469,38 +486,29 @@ private fun StageDialog(
     onDismiss: () -> Unit,
 ) {
     var discountText by remember { mutableStateOf(if (discountTyped) minorText(row.discountMinor) else "") }
-    var monthsText by remember { mutableStateOf(if (monthsTyped) row.monthsForBid.toString() else "") }
-    var gapText by remember { mutableStateOf(if (gapTyped) row.gapMonths.toString() else "") }
-    var monthlyText by remember { mutableStateOf(if (row.monthlyPaidTyped) minorText(row.instalmentMinor) else "") }
-    var lendText by remember { mutableStateOf(if (row.lendTyped) row.lendMonths.toString() else "") }
     var error by remember { mutableStateOf<String?>(null) }
 
     fun parsed(): StageSave? {
         val discount = if (discountText.isBlank()) null else parseRupees(discountText).takeIf { discountText.toDoubleOrNull() != null && it >= 0L }
-        val months = if (monthsText.isBlank()) null else monthsText.toIntOrNull()?.takeIf { it >= 0 }
-        val gap = if (gapText.isBlank()) null else gapText.toIntOrNull()?.takeIf { it >= 1 }
-        val monthly = if (monthlyText.isBlank()) null else parseRupees(monthlyText).takeIf { monthlyText.toDoubleOrNull() != null && it > 0L }
-        val lend = if (lendText.isBlank()) null else lendText.toIntOrNull()?.takeIf { it >= 0 }
-        val problem = when {
-            discountText.isNotBlank() && discount == null -> "Enter the discount as a number."
-            monthsText.isNotBlank() && months == null -> "Months for bid must be a whole number, 0 or more."
-            gapText.isNotBlank() && gap == null -> "The gap must be a whole number of months, 1 or more."
-            monthlyText.isNotBlank() && monthly == null -> "Enter the monthly amount paid as a number above zero."
-            lendText.isNotBlank() && lend == null -> "Lending months must be a whole number, 0 or more."
-            else -> null
-        }
-        if (problem != null) {
-            error = problem
+        if (discountText.isNotBlank() && discount == null) {
+            error = "Enter the discount as a number."
             return null
         }
-        return StageSave(discount, months, gap, monthly, lend)
+        // Only the discount is edited here. The other stage settings keep what was saved before.
+        val keepMonthly = if (discountText.isBlank() && row.monthlyPaidTyped) row.instalmentMinor else null
+        return StageSave(
+            discount,
+            if (monthsTyped) row.monthsForBid else null,
+            if (gapTyped) row.gapMonths else null,
+            keepMonthly,
+            if (row.lendTyped) row.lendMonths else null,
+        )
     }
 
     // The + and − buttons start from the discount on screen and move it by one tick
     fun adjust(direction: Int) {
         val current = discountText.takeIf { it.isNotBlank() }?.let { parseRupees(it) } ?: row.discountMinor
         discountText = minorText((current + direction * tickMinor).coerceAtLeast(0L))
-        monthlyText = ""
         error = null
     }
 
@@ -513,7 +521,7 @@ private fun StageDialog(
                     TextButton(onClick = { adjust(-1) }) { Text("−") }
                     OutlinedTextField(
                         value = discountText,
-                        onValueChange = { discountText = it; monthlyText = ""; error = null },
+                        onValueChange = { discountText = it; error = null },
                         label = { Text("Discount (₹)") },
                         supportingText = { Text("Now ${formatInr(row.discountMinor)}. Blank keeps it calculated.") },
                         singleLine = true,
@@ -522,40 +530,6 @@ private fun StageDialog(
                     )
                     TextButton(onClick = { adjust(1) }) { Text("+") }
                 }
-                OutlinedTextField(
-                    value = monthlyText,
-                    onValueChange = { monthlyText = it; discountText = ""; error = null },
-                    label = { Text("Monthly amount paid (₹, optional)") },
-                    supportingText = { Text("Net received = this × instalments") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                )
-                if (row.no > 1) {
-                    OutlinedTextField(
-                        value = gapText,
-                        onValueChange = { gapText = it; error = null },
-                        label = { Text("Gap from previous auction (months)") },
-                        supportingText = { Text("Blank is $defaultGap months") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    )
-                }
-                OutlinedTextField(
-                    value = monthsText,
-                    onValueChange = { monthsText = it; error = null },
-                    label = { Text("Months for bid") },
-                    supportingText = { Text("Blank is automatic: $autoMonths months") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                )
-                OutlinedTextField(
-                    value = lendText,
-                    onValueChange = { lendText = it; error = null },
-                    label = { Text("Lending months") },
-                    supportingText = { Text("Blank is automatic: $autoLend months") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                )
                 error?.let { Text(it, color = ExpenseRed) }
             }
         },
